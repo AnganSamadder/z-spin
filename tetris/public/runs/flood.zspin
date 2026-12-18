@@ -1,0 +1,1 @@
+{"game":"z-spin","version":3,"mode":"lab","seed":4360,"layout":{"rows":[0,0,0,0,0,512,560,568,767,1022,895,767,1007,991,1007,1021,767,1007,1021,895],"garbage":12,"queue":"ZJZJTI","hold":"L","task":"rescue","wave":{"in":1,"rows":4}},"duration":360,"actions":[[120,0,"engine","move_left"],[240,0,"engine","rotate_ccw"],[360,0,"engine","hard_drop",1005159467]],"digest":1005159467}

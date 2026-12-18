@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090e1e">
+  <title>Z-Spin · Survival</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="game.css">
+  <script type="module" src="bundle.js"></script>
+</head>
+<body data-state="ready">
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <header class="bar">
+    <div class="brand"><img src="mark.svg" alt=""><span>Z-SPIN</span></div>
+    <nav aria-label="Game">
+      <button id="modes" data-icon="grid">Modes</button>
+      <button id="replays" data-icon="film">Replays</button>
+    </nav>
+    <div class="tools">
+      <button id="controls" data-icon="keyboard" aria-label="Controls" title="Controls"><span>Controls</span></button>
+      <button id="sound" class="icon" data-icon="volume" aria-label="Mute sound" title="Mute sound"></button>
+      <button id="settings" class="icon" data-icon="settings" aria-label="Settings" title="Settings"></button>
+    </div>
+  </header>
+  <main>
+    <div class="arena">
+      <section class="readouts" aria-label="Current run">
+        <div class="mode">
+          <h1><button id="chooseMode" aria-haspopup="dialog"><span id="modeName">Survival</span><i data-icon="chevron"></i></button></h1>
+          <p id="objective"></p>
+          <button id="seedButton" data-icon="dice" title="Choose a seed"><span id="seedLabel"></span></button>
+        </div>
+        <div class="score">
+          <span class="label">Score</span>
+          <strong id="score">0</strong>
+          <span id="best" hidden></span>
+        </div>
+        <dl class="numbers">
+          <div><dt>Lines</dt><dd id="lines">0</dd></div>
+          <div><dt>Pieces</dt><dd id="locks">0</dd></div>
+          <div><dt>Time</dt><dd id="time">00:00.0</dd></div>
+          <div><dt title="Pieces per second">PPS</dt><dd id="speed">0.00</dd></div>
+        </dl>
+        <section class="wave" id="wave" aria-label="Pressure">
+          <div><span id="waveIcon" data-icon="wave"></span><strong id="waveTitle"></strong><b id="waveAmount"></b></div>
+          <div class="meter" id="meter" aria-hidden="true"></div>
+          <span id="waveDetail"></span>
+        </section>
+        <div class="actions">
+          <button class="primary" id="play"><i id="playIcon" data-icon="play"></i><span id="playText">Start game</span></button>
+          <button class="icon" id="retry" aria-label="Retry seed" title="Retry seed (R)" data-icon="retry"></button>
+          <button class="icon" id="new" aria-label="New seed" title="New seed" data-icon="shuffle"></button>
+        </div>
+      </section>
+      <section class="stage" id="game-container" aria-label="Playfield">
+        <div class="rail left">
+          <button id="reserve" class="well-slot" data-input="holdPiece" title="Hold piece">
+            <span class="label">Hold</span><canvas id="hold" role="img" aria-label="Empty"></canvas>
+          </button>
+          <button id="undoPiece" title="Undo a piece" hidden>Undo</button>
+          <div id="streak" class="streak" hidden>
+            <div id="b2bItem"><span>B2B</span><strong id="b2b"></strong></div>
+            <div id="comboItem"><span>Combo</span><strong id="combo"></strong></div>
+          </div>
+          <div class="mobile-wave"><i data-icon="wave"></i><span id="miniLevel" hidden></span><b id="miniRise"></b><span id="miniWave"></span></div>
+        </div>
+        <div class="well" id="well">
+          <canvas id="field" tabindex="0" role="img" aria-label="Z-Spin field" aria-describedby="instructions boardDescription">Z-Spin playfield</canvas>
+          <div id="riser" aria-hidden="true"></div>
+          <div class="callout" id="callout" aria-hidden="true"></div>
+          <div id="screen" class="screen" hidden>
+            <span id="screenNote"></span>
+            <h2 id="screenTitle"></h2>
+            <p id="screenDetail"></p>
+            <button id="screenAction" class="primary">Resume</button>
+            <button id="switchStart" hidden>Start from 1</button>
+            <button id="screenSave" data-icon="bulb" class="assist" aria-haspopup="dialog" hidden>Find a save</button>
+            <button id="screenReplay" data-icon="film">Review run</button>
+            <button id="backToRecording" data-icon="back" hidden>Back to replay</button>
+          </div>
+        </div>
+        <div class="rail right">
+          <section class="well-slot" id="queue" aria-label="Next pieces">
+            <span class="label">Next</span>
+            <canvas id="next0" role="img" aria-label="Next 1"></canvas>
+            <canvas id="next1" role="img" aria-label="Next 2"></canvas>
+            <canvas id="next2" role="img" aria-label="Next 3"></canvas>
+            <canvas id="next3" role="img" aria-label="Next 4"></canvas>
+            <canvas id="next4" role="img" aria-label="Next 5"></canvas>
+          </section>
+          <div class="mobile-rail">
+            <button id="mobileHint" class="icon" data-icon="bulb" aria-label="Show hint"></button>
+            <button id="mobilePause" class="icon" data-icon="pause" aria-label="Pause"></button></div>
+        </div>
+        <div class="board-mode"><span id="stateDot"></span><span id="stateText">Ready</span><span id="turnText"></span><button id="trySample" hidden>Play this board</button></div>
+      </section>
+      <section id="opponentPanel" aria-label="Opponent" hidden>
+        <div class="rival-heading"><strong id="opponentName">Opponent</strong><span id="rivalPending"></span></div>
+        <div class="well rival"><canvas id="rival" role="img" aria-label="Opponent field"></canvas></div>
+        <div id="trade"></div>
+        <span id="rivalPieces" hidden><b id="rivalCount"></b> pieces</span>
+      </section>
+      <section class="engine" id="engine" aria-label="Engine">
+        <div class="engine-main">
+          <h2><i data-icon="chip"></i> Engine <span class="light" id="engineState">Ready</span></h2>
+          <div class="style-line">
+            <label class="label" for="profile">Play style</label>
+            <button id="stylePractice" aria-pressed="false" title="Keep building this style longer before switching to digging" hidden>Practice</button>
+          </div>
+          <div class="selector"><select id="profile" aria-label="Play style"></select><i data-icon="chevron"></i></div>
+          <p class="description" id="profileDetail"></p>
+          <fieldset><legend class="label">Search strength</legend>
+            <div class="choices" id="qualities">
+              <label><input type="radio" name="quality" value="quick"><span>Quick</span></label>
+              <label><input type="radio" name="quality" value="strong" checked><span>Strong</span></label>
+              <label><input type="radio" name="quality" value="max"><span>Max</span></label>
+            </div>
+          </fieldset>
+          <label class="speedLabel" for="pace"><span class="label">Speed</span><b id="paceValue">4 PPS</b></label>
+          <input type="range" min="1" max="30" step="1" value="4" id="pace" aria-label="Engine speed">
+          <button id="wasmToggleBtn" class="assist"><i id="botIcon" data-icon="bot"></i><span id="botText">Watch engine</span></button>
+          <div class="pair">
+            <button id="wasmDebugBtn" data-icon="bulb" title="Show where the engine would play (H)">Hint</button>
+            <button id="step" data-icon="step" title="Play one engine move (N)">Step</button>
+          </div>
+        </div>
+        <section id="replayStudy" aria-label="Study the replay">
+          <h2><i data-icon="film"></i>Replay<span class="light" id="inputPiece"></span></h2>
+          <span class="label">Next input</span>
+          <div class="input-step">
+            <button id="prevInput" aria-keyshortcuts="Shift+ArrowLeft" class="icon" aria-label="Previous input" title="Previous input (Shift + ←)" data-icon="left"></button>
+            <button id="nextInput" aria-keyshortcuts="Shift+ArrowRight" class="assist" title="Play this input (Shift + →)" data-icon="step"><span id="nextMove"></span></button>
+          </div>
+          <h3 class="label">Highlights</h3>
+          <div id="highlights" class="clip-list"></div>
+          <p id="clipHelp"></p>
+        </section>
+        <button id="debugModeBtn" title="Move analysis" class="analysis-link" aria-haspopup="dialog">
+          <span><i data-icon="chart"></i> Move analysis <i data-icon="right"></i></span>
+          <span id="insight">Inspect a move or review the last lock.</span>
+        </button>
+      </section>
+    </div>
+    <div class="mobile-actions">
+      <button id="mobilePlay" class="primary">Start game</button>
+      <button id="mobileBot" data-icon="bot"><span id="mobileBotText">Watch engine</span></button>
+      <button id="mobileRetry" class="icon" data-icon="retry" aria-label="Retry seed"></button>
+    </div>
+    <div class="touch" aria-label="Touch controls">
+      <button data-input="moveLeft" data-icon="left" aria-label="Move left"></button>
+      <button data-input="softDrop" data-icon="down" aria-label="Soft drop"></button>
+      <button data-input="moveRight" data-icon="right" aria-label="Move right"></button>
+      <button data-input="rotateCCW" data-icon="ccw" aria-label="Rotate counterclockwise"></button>
+      <button data-input="rotateCW" data-icon="cw" aria-label="Rotate clockwise"></button>
+      <button data-input="rotate180" aria-label="Rotate 180 degrees">180°</button>
+      <button data-input="hardDrop" data-icon="drop" aria-label="Hard drop"></button>
+    </div>
+    <div id="hintBar" hidden>
+      <strong id="hintLabel">Hint</strong>
+      <span id="hintText" role="status"></span>
+      <button id="cycleHint" data-icon="shuffle" aria-label="Next verified landing" title="Next verified landing" hidden><span id="hintChoice"></span></button>
+      <button id="followHint" disabled class="assist" data-icon="step" aria-label="Play next input" title="Play the next input">Next</button>
+      <button id="hideHint" data-icon="close" aria-label="Hide hint"></button>
+    </div>
+    <div id="review" hidden>
+      <button class="icon" id="back" data-icon="back" aria-label="Previous lock"></button>
+      <button class="icon" id="replayPlay" data-icon="play" aria-label="Play replay"></button>
+      <button class="icon" id="forward" data-icon="step" aria-label="Next lock"></button>
+      <input type="range" id="timeline" min="0" max="1" value="0" aria-label="Replay position">
+      <span id="positionLabel" class="sr-only">Jump in replay. Completed turns</span>
+      <button id="position" aria-labelledby="positionLabel position" title="Jump to a turn (J), highlights and move analysis" aria-keyshortcuts="J" aria-haspopup="dialog">0 / 0</button>
+      <select id="playbackRate" aria-label="Replay speed"><option value=".25">¼×</option><option value=".5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+      <button id="reviewPressure" data-icon="wave" aria-haspopup="dialog" hidden>Pressure</button>
+      <button id="raceReplay" data-icon="flag" title="Race this ghost at the selected replay speed" hidden>Race</button>
+      <button id="takeOver" data-icon="play">Play from here</button>
+      <button id="exitReplay" class="icon" data-icon="close" aria-label="Exit replay"></button>
+    </div>
+    <div id="instructions" class="shortcuts"></div>
+    <p class="sr-only" id="boardDescription"></p>
+    <div class="notice" id="notice" role="status" aria-live="polite"></div>
+  </main>
+  <dialog id="modeDialog" aria-labelledby="modeTitle">
+    <div class="mode-heading">
+      <h2 id="modeTitle">Choose a mode</h2>
+      <button id="boardLab" data-icon="edit" aria-haspopup="dialog">Board lab</button>
+    </div>
+    <button class="close icon" aria-label="Close modes" data-close data-icon="close"></button>
+    <div id="modeList" role="group" aria-labelledby="modeTitle"></div>
+    <div id="modeOptions">
+      <p id="modeInfo"></p>
+      <label class="opponentRow" id="puzzleRow" for="puzzle" hidden>Puzzle <select id="puzzle"></select></label>
+      <p id="puzzleProgress" role="status" hidden></p>
+      <label class="opponentRow" id="spinRow" for="spinDrill" hidden>Setup
+        <select id="spinDrill"><option value="T">T-spin triple</option></select>
+      </label>
+      <div class="seedRow" id="seedRow">
+        <label for="seed">Seed</label><input id="seed" inputmode="numeric" maxlength="10" autocomplete="off">
+        <button id="randomSeed" data-icon="shuffle" aria-label="Random seed"></button>
+      </div>
+      <div class="opponentRow" id="opponentRow" hidden>
+        <label for="opponent">Opponent</label>
+        <select id="opponent" aria-label="Opponent"></select>
+        <select id="rivalRate" aria-label="Opponent speed" title="Opponent pieces per second"></select>
+      </div>
+      <p id="modeError" class="error" role="alert"></p>
+      <button id="chooseGame" class="primary" data-icon="play">Start game</button>
+    </div>
+  </dialog>
+  <dialog id="labDialog" aria-labelledby="labTitle">
+    <div class="lab-heading">
+      <h2 id="labTitle" tabindex="-1" autofocus>Board lab</h2>
+      <div class="lab-switch" role="group" aria-label="Choose editor">
+        <button id="labDraw">Draw</button>
+        <button id="labSetup">Setup</button>
+      </div>
+      <button class="close icon" aria-label="Close Board lab" data-close data-icon="close"></button>
+    </div>
+    <div class="lab-content">
+      <section class="drawing" aria-label="Draw your board">
+        <div id="labGrid" role="group" aria-label="Edit board" aria-describedby="drawHelp"></div>
+        <div class="lab-tools">
+          <button id="removeGray" title="Remove bottom gray row" aria-label="Remove bottom gray row">−</button>
+          <span id="grayCount" role="status"></span>
+          <button id="addGray" title="Add a gray row" aria-label="Add a gray row">+</button>
+          <button id="undoDraw" data-icon="retry">Undo</button>
+        </div>
+        <button id="labContinue" class="wide assist" data-icon="right">Choose pieces &amp; goal</button>
+      </section>
+      <div class="lab-options">
+        <label for="labSource">Start with</label>
+        <div class="lab-line">
+          <select id="labSource">
+            <option value="custom">Edited board</option>
+            <option value="opening">Original setup</option>
+            <option value="current">Current position</option>
+            <option value="empty">Empty board</option>
+            <option value="well">Four-row well</option>
+            <option value="wall">T-spin at the right wall</option>
+            <option value="triple">T-spin triple</option>
+            <option value="rescue">Last chance</option>
+          </select>
+          <button id="pastePosition" aria-expanded="false" aria-controls="pastePanel" data-icon="copy">Paste</button>
+        </div>
+        <div id="pastePanel" hidden>
+          <label for="labInput">Paste a position from Move analysis</label>
+          <textarea id="labInput" spellcheck="false" maxlength="65536" rows="3"></textarea>
+          <button id="loadPosition">Load position</button>
+        </div>
+        <p id="drawHelp">Draw or erase blocks. Tap a gray row to move its gap. Use the arrow keys and Space on a keyboard.</p>
+        <div class="lab-columns">
+          <label>Opening pieces<input id="labQueue" placeholder="1–6 pieces" maxlength="6" autocomplete="off" spellcheck="false" aria-describedby="queueHelp"></label>
+          <label>Hold<select id="labHold"><option value="">Empty</option></select></label>
+        </div>
+        <div id="labPreviews" aria-hidden="true"></div>
+        <p id="queueHelp">Enter up to six letters from I O T S Z J L. A fresh bag follows.</p>
+        <label for="labTask">Challenge</label>
+        <select id="labTask">
+          <option value="free">Free practice</option>
+          <option value="dig">Dig through the gray rows</option>
+          <option value="rescue">Survive one wave</option>
+          <option value="waves">Repeating waves</option>
+          <optgroup label="In one piece">
+            <option value="spin1">T-spin single</option>
+            <option value="spin2">T-spin double</option>
+            <option value="spin3">T-spin triple</option>
+            <option value="twist">Twist clear · Z, S, J, L or I</option>
+            <option value="quad">Quad</option>
+            <option value="perfect">All clear</option>
+          </optgroup>
+        </select>
+        <div id="labWave" class="lab-columns">
+          <label>Rows per wave<select id="labHeight"></select></label>
+          <label><span id="labWhen">After</span><select id="labInterval"></select></label>
+        </div>
+        <label class="lab-seed">Seed<input id="labSeed" inputmode="numeric" maxlength="10" autocomplete="off"></label>
+        <p id="labNote">Pieces start at spawn. Scores reset. No gravity or personal records.</p>
+        <p id="labError" class="error" role="alert"></p>
+        <div class="lab-line lab-actions">
+          <button id="saveLab" data-icon="download" title="Save a practice board to open in Replays">Save board</button>
+          <button id="playLab" class="primary" data-icon="play">Practice</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+    <h2 id="settingsTitle">Settings</h2>
+    <button class="close icon" aria-label="Close settings" data-close data-icon="close"></button>
+    <div class="tablist" aria-label="Settings pages">
+      <button id="gameTab">Gameplay</button><button id="keyTab">Controls</button><button id="audioTab">Sound &amp; display</button>
+    </div>
+    <section id="gamePanel"></section>
+    <section id="keyPanel" hidden><p>Select a key to change it. Delete clears a binding. Escape cancels.</p><p id="captureStatus" role="status"></p><div id="keyList"></div></section>
+    <section id="audioPanel" hidden></section>
+    <div class="dialog-foot"><button id="restore">Restore defaults</button><button class="primary" id="saveSettings">Save settings</button></div>
+  </dialog>
+  <dialog id="replayDialog" aria-labelledby="replayTitle">
+    <h2 id="replayTitle">Replays</h2>
+    <button class="close icon" aria-label="Close replays" data-close data-icon="close"></button>
+    <p>Take over at any piece. Race a Dig or 40 lines finish, or outlast a Survival run. Open Move analysis to look for a save after a loss.</p>
+    <div class="replayRow"><span id="currentSummary"></span><button data-icon="film" id="reviewGame">Review</button><button data-icon="download" id="exportGame">Save</button></div>
+    <div id="recentRuns"></div>
+    <button id="importGame" class="wide" data-icon="upload">Open replay file</button>
+    <input type="file" id="fileInput" accept=".json,.zspin,application/json" hidden>
+    <section class="replay-example">
+      <h3>Try a highlight</h3>
+      <p>Open the setup, then watch the move or play it yourself.</p>
+      <div>
+        <select id="highlightExample" aria-label="Example highlight">
+          <option value="triple">T-spin triple</option>
+          <option value="zspin">Z-spin triple</option>
+          <option value="roof">Build a Z-spin</option>
+          <option value="five">Five twist triples</option>
+          <option value="save">Escape a 7-row wave</option>
+          <option value="last">Blind · All 26 landings</option>
+          <option value="spawn">Blind · One in 70</option>
+          <option value="flood">Flood · Piece 614,696</option>
+          <option value="defense">Duel · Cancel three rows</option>
+          <option value="cc1">Duel · Cold Clear</option>
+          <option value="cc2">Duel · Cold Clear 2</option>
+          <option value="combo">16 clears in a row</option>
+          <option value="sprint">40 lines in 100 pieces</option>
+        </select>
+        <button id="showExample" class="assist" data-icon="film">Show setup</button>
+      </div>
+    </section>
+    <section class="replay-example" id="raceExample">
+      <h3>Play against a ghost</h3>
+      <p id="ghostGoal" aria-live="polite"></p>
+      <div>
+        <select id="ghostExample" aria-label="Ghost challenge" aria-describedby="ghostGoal">
+          <option value="ghost" data-tip="Dig through ten rows in under 17 seconds. The ghost drops one piece a second.">Dig 10 · 17 seconds</option>
+          <option value="sprint" data-tip="Clear 40 lines in under 25 seconds. The ghost uses exactly 100 pieces.">40 lines · 25 seconds</option>
+          <option value="opener" data-outlast data-tip="Each drop moves the ghost. Can you beat seven straight drops with one tap to the right?">Survival · Piece 7</option>
+          <option value="first" data-outlast data-tip="The same pieces and waves, at your pace. Survive piece 64 to win.">Survival · Piece 64</option>
+          <option value="second" data-outlast data-tip="Same waves as the 64-piece run. This ghost changes one hold and lasts 22 pieces longer.">Survival · Piece 86</option>
+          <option value="last" data-outlast data-ending data-tip="Four bots lost on piece 55. Take over just before the last drop and keep this board alive.">Blind · The last drop</option>
+          <option value="save" data-outlast data-tip="Survive piece 45 with no warning before each wave. The ghost moves when you drop.">Blind · Piece 45</option>
+        </select>
+        <button id="tryRace" class="assist" data-icon="flag">Race the ghost</button>
+        <button id="saveGhost" data-icon="download" aria-label="Save this ghost" hidden>Save</button>
+      </div>
+    </section>
+    <section class="replay-example">
+      <h3>Two ways to play</h3>
+      <p id="comparisonGoal" aria-live="polite"></p>
+      <div>
+        <select id="comparisonExample" aria-label="Compare two decisions" aria-describedby="comparisonGoal">
+          <option value="hold" data-tip="One hold buys 22 more pieces. Watch both endings or try the position yourself.">Survival · Hold on 42</option>
+          <option value="exits" data-tip="Four players lost on 55. Watch two escapes, then try either against the losing move.">Blind · Two ways out</option>
+          <option value="turn" data-tip="Both turns clear a row. Which leaves room for seven more on piece 102?">Blind · Turn on 94</option>
+          <option value="ceiling" data-tip="Piece 337. Both plays let the J in. Which one gives it a landing?">Blind · No way down</option>
+          <option value="doors" data-tip="Five rows rise on piece 72. Test which pieces still fit at the ceiling.">Torrent · Four doors</option>
+          <option value="climb" data-tip="Three pieces to make room for six rows. Play against the engine from piece 166.">Climb · Three pieces left</option>
+          <option value="credit" data-tip="Step through both routes, one input at a time. Why does only one score a T-spin?">Board lab · Same four cells</option>
+          <option value="keep" data-tip="One run uses exactly 100 pieces. Try the last eight against a ghost paced at one piece per second.">40 lines · Save the T?</option>
+        </select>
+        <button id="exampleCompare" class="assist" data-icon="play">Watch both</button>
+      </div>
+      <div class="trial-entry">
+        <button id="styleMatch" class="assist" data-icon="step" aria-haspopup="dialog">Compare styles</button>
+        <button id="importPair" data-icon="upload">Compare two files</button>
+      </div>
+      <input type="file" multiple id="pairFiles" accept=".json,.zspin,application/json" hidden>
+    </section>
+    <section class="replay-example" id="coachExample">
+      <h3>A T hiding in hold</h3>
+      <p>The first run had another option on piece 54. Can you spin the T into place?</p>
+      <button id="tryCoach" class="assist wide" data-icon="bulb">Try replay coach</button>
+    </section>
+    <p class="error" id="replayError" role="alert"></p>
+  </dialog>
+  <dialog id="saveDialog" aria-labelledby="saveTitle">
+    <h2 id="saveTitle">Find a save</h2>
+    <button class="close icon" aria-label="Close search" data-close data-icon="close"></button>
+    <p id="saveStatus" role="status"></p>
+    <p class="explain" id="savePlan"></p>
+    <div id="saveResult" class="dialog-foot" hidden>
+      <button id="saveWider" class="assist" data-icon="retry">Try more routes</button>
+      <button id="saveEnding" data-icon="film">Review the ending</button>
+    </div>
+  </dialog>
+  <dialog id="styleDialog" aria-labelledby="trialTitle">
+    <h2 id="trialTitle">Compare styles</h2>
+    <button class="close icon" data-close data-icon="close" aria-label="Close style comparison"></button>
+    <form id="trialForm">
+      <fieldset id="trialSetup">
+        <label>Mode<select id="trialMode" autofocus></select></label>
+        <div class="trial-sides">
+          <label>Player A<select id="trialA"></select></label>
+          <label>Player B<select id="trialB"></select></label>
+        </div>
+        <div class="seedRow">
+          <label for="trialSeed">Seed</label>
+          <input id="trialSeed" value="42" inputmode="numeric" maxlength="10" autocomplete="off">
+          <button id="trialShuffle" type="button" data-icon="shuffle" aria-label="Choose a random seed"></button>
+        </div>
+        <label>Piece limit<select id="trialLimit">
+          <option value="200">200 each</option>
+          <option value="500">500 each</option>
+          <option value="1000">1,000 each</option>
+        </select></label>
+      </fieldset>
+      <p id="trialHelp">Same pieces and waves. Strong search with five previews. Each replay uses a 4 PPS clock.</p>
+      <p id="trialError" class="error" role="alert"></p>
+      <button id="trialStart" class="primary wide" data-icon="play" type="submit">Run comparison</button>
+      <div id="trialWait" hidden>
+        <label for="trialBar" id="trialStatus"></label>
+        <progress id="trialBar" max="1" value="0"></progress>
+        <button type="button" id="trialCancel">Stop</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="comparisonDialog" aria-labelledby="pairTitle" aria-describedby="pairInfo">
+    <h2 id="pairTitle">Compare runs</h2>
+    <button class="close icon" aria-label="Close comparison" data-close data-icon="close"></button>
+    <p id="pairInfo"></p>
+    <div class="pair-fields">
+      <section>
+        <h3 id="pairAName"></h3>
+        <div class="pair-board">
+          <canvas id="pairA" role="img" aria-label="First board"></canvas>
+          <strong id="pairAResult" hidden></strong>
+        </div>
+        <span id="pairAStats"></span>
+        <button id="pairOpenA">Open replay A</button>
+      </section>
+      <section>
+        <h3 id="pairBName"></h3>
+        <div class="pair-board">
+          <canvas id="pairB" role="img" aria-label="Second board"></canvas>
+          <strong id="pairBResult" hidden></strong>
+        </div>
+        <span id="pairBStats"></span>
+        <button id="pairOpenB">Open replay B</button>
+      </section>
+    </div>
+    <div class="pair-seek">
+      <input id="pairTimeline" type="range" min="0" max="1" value="0" step="1" aria-label="Comparison piece">
+      <span id="pairCount"></span>
+    </div>
+    <div class="pair-transport">
+      <button id="pairPrevious" class="icon" data-icon="back" aria-label="Step both runs back"></button>
+      <button id="pairPlay" class="icon assist" data-icon="play" aria-label="Play both runs"></button>
+      <button id="pairNext" class="icon" data-icon="step" aria-label="Step both runs forward"></button>
+      <select id="pairSpeed" aria-label="Comparison pieces per second">
+        <option value="1">1 PPS</option>
+        <option value="3" selected>3 PPS</option>
+        <option value="6">6 PPS</option>
+        <option value="12">12 PPS</option>
+      </select>
+      <button id="pairSplit"></button>
+      <button id="pairFinish"></button>
+      <button id="pairGuide" class="assist" hidden></button>
+      <div id="pairTools" hidden>
+        <select id="pairMetric" aria-label="Measure both players"></select>
+        <button id="pairAgain" class="assist">New pair</button>
+      </div>
+    </div>
+    <p class="explain" id="pairNote" aria-live="polite">Both runs step by piece. Open either replay to take over here.</p>
+  </dialog>
+  <dialog id="landingDialog" aria-labelledby="landingTitle">
+    <div class="drop-heading">
+      <h2 id="landingTitle">Compare landings</h2>
+      <select id="landingWave" aria-label="Test a wave on this piece" hidden>
+        <option value="0">Test wave</option>
+        <optgroup label="One-drop practice">
+          <option value="1">1 row</option>
+          <option value="2">2 rows</option>
+          <option value="3">3 rows</option>
+          <option value="4">4 rows</option>
+          <option value="5">5 rows</option>
+          <option value="6">6 rows</option>
+          <option value="7">7 rows</option>
+        </optgroup>
+      </select>
+    </div>
+    <button class="close icon" aria-label="Close landings" data-close data-icon="close"></button>
+    <p id="landingCount" role="status"></p>
+    <section id="landingResult" hidden>
+      <div class="drop-picker">
+        <button id="prevDrop" class="icon" aria-label="Previous landing" data-icon="left"></button>
+        <select id="landingSelect" aria-label="Landing by column from the left"></select>
+        <button id="nextDrop" class="icon" aria-label="Next landing" data-icon="right"></button>
+      </div>
+      <div class="drop-info">
+        <span id="landingState" aria-live="polite"></span>
+        <button id="onlySafe" aria-pressed="false">Safe only</button>
+      </div>
+      <div id="landingFields"></div>
+      <p id="landingRoute" aria-live="polite"></p>
+      <p id="landingNote" class="explain"></p>
+      <div class="dialog-foot">
+        <button id="practiceDrop"></button>
+        <button id="keepDrop" class="assist">Play on from here</button>
+      </div>
+    </section>
+  </dialog>
+
+  <dialog id="pressureDialog" aria-labelledby="pressureTitle">
+    <h2 id="pressureTitle">Pressure review</h2>
+    <button class="close icon" aria-label="Close pressure review" data-close data-icon="close"></button>
+    <p id="pressureStatus" role="status"></p>
+    <section id="pressureResult" hidden>
+      <div id="pressureTimeline">
+        <label for="pressureTurn"><span id="pressureHorizon">Room after two moves</span> <span id="pressureReadout"></span></label>
+        <div class="pressureGraph">
+          <canvas id="pressureChart" width="1280" height="108" role="img" aria-label="Best two-move capacity"></canvas>
+          <input id="pressureTurn" type="range" min="1" max="1" value="1" step="1">
+        </div>
+      </div>
+      <div class="tablist" id="pressurePoints">
+        <button id="safePoint"></button><button id="weakPoint"></button><button id="endPoint"></button>
+      </div>
+      <p id="pressureStory" aria-live="polite"></p>
+      <dl class="tolerances">
+        <div><dt>As played</dt><dd id="recordedCapacity"></dd></div>
+        <div><dt>Best in one</dt><dd id="oneCapacity"></dd></div>
+        <div id="pressurePair"><dt>Best in two</dt><dd id="twoCapacity"></dd></div>
+      </dl>
+      <div class="tablist" id="pressureDepth"><button id="reviewOne">One move</button><button id="reviewTwo">Two moves</button></div>
+      <div id="pressureFields"></div>
+      <div id="pressureRoute"></div>
+      <div class="dialog-foot">
+        <button id="jumpToPressure" data-icon="back">Jump to piece</button>
+        <button id="practicePressure" class="assist" data-icon="play" hidden>Try this wave</button>
+      </div>
+      <p class="explain" id="pressureExplain"></p>
+    </section>
+  </dialog>
+  <dialog id="coachDialog" aria-labelledby="coachTitle">
+    <h2 id="coachTitle">Replay coach</h2>
+    <button class="close icon" data-close data-icon="close" aria-label="Close coach"></button>
+    <p id="coachStatus" role="status"></p>
+    <section id="coachResult" hidden>
+      <div class="coach-options">
+        <select id="coachGoal" aria-label="Finish to practice"></select>
+        <button id="coachPrev" class="icon" data-icon="left" aria-label="Previous opportunity"></button>
+        <button id="coachNext" class="icon" data-icon="right" aria-label="Next opportunity"></button>
+      </div>
+      <h3 id="coachTurn" aria-live="polite"></h3>
+      <div id="coachFields"></div>
+      <p id="coachTip"></p>
+      <details id="coachDetails"><summary>Show inputs</summary><p id="coachRoute"></p></details>
+      <div class="dialog-foot">
+        <button id="coachJump" data-icon="back">Jump to piece</button>
+        <button id="coachTry" data-icon="play" class="assist">Try this turn</button>
+      </div>
+      <p class="explain" id="coachNote"></p>
+    </section>
+  </dialog>
+  <template id="spawnTemplate">
+    <details class="spawn-test">
+      <summary><b>Test the next piece</b> <span></span></summary>
+      <div class="spawn-body">
+        <div class="spawn-adjust" role="group" aria-label="Rows to raise">
+          <button aria-label="Remove a row">−</button>
+          <strong aria-live="polite" aria-atomic="true"></strong>
+          <button aria-label="Add a row">+</button>
+          <button aria-label="Reset rise">Reset</button>
+        </div>
+        <div class="spawn-draws" role="group" aria-label="Possible next pieces"></div>
+        <div class="spawn-result">
+          <canvas width="320" height="256" role="img"></canvas>
+          <div>
+            <div role="status" aria-atomic="true"><strong></strong><p></p><span class="spawn-path" hidden></span></div>
+            <button class="spawn-view" hidden>Show landing</button>
+          </div>
+        </div>
+        <small></small>
+      </div>
+    </details>
+  </template>
+  <dialog id="analysisDialog" aria-labelledby="analysisTitle">
+    <h2 id="analysisTitle">Move analysis</h2>
+    <button class="close icon" aria-label="Close analysis" data-close data-icon="close"></button>
+    <section id="debugPanelRoot"></section>
+    <div class="dialog-foot"><button id="copyMove" data-icon="copy">Copy position</button><button id="addRows" data-icon="wave">Add 10 rows</button><button id="analyseNow" class="assist" data-icon="bulb">Get hint</button><button id="reviewSave" class="assist" data-icon="wave" aria-haspopup="dialog" hidden>Find a save</button><button id="reviewFinishes" class="assist" data-icon="bulb" aria-haspopup="dialog" hidden>Find finishes</button></div>
+  </dialog>
+  <noscript>Enable JavaScript to play Z-Spin.</noscript>
+</body>
+</html>
