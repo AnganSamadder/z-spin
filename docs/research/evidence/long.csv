@@ -1,0 +1,3 @@
+price,games,locks,complete,rise,blocked,hidden,mean,delta,low,high,longer,tied,shorter,capChange,capLow,capHigh,changedGames,perLock,mismatches,worstQuarter,alive500,alive1000,alive2000,alive5000
+0,512,863226,32,343,118,19,1685.988281,0,0,0,0,512,0,0,0,0,0,8016.795841,0,277.109375,397,292,163,32
+2,512,860393,30,373,87,22,1680.455078,-5.533203,-94.039062,81.8125,153,235,124,-0.003906,-0.027344,0.019531,432,8018.334725,0,306.5625,406,294,167,30

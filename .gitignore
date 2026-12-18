@@ -28,6 +28,8 @@ tetris/public/static/*.d.ts
 
 # Logs
 *.log
+# Curated experiment transcripts are part of the validation manifests.
+!docs/validation/**/*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

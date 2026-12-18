@@ -1,0 +1,7 @@
+# Is wide search necessary on every move?
+
+A first experiment with a device budget. Keep the six visible pieces, public bag forecast and [fitted weights](evidence/chosen.json) fixed in compact Survival. Compare constant widths 12, 24 and 48 with a fourth policy that inspects the current stack height, including garbage, before searching. Use width 6 at height 0–5, 12 at 6–8, 24 at 9–12, and 48 at 13 or higher. Decide once per actual lock. Use no future or incoming information. Leave the depth, hold, legal moves and decision rule unchanged.
+
+Reserve seeds 115,001–115,256 for this experiment under irregular pressure to 1,000 locks. Compare height-dependent width to fixed 24 on capped lifetime, cap completions and scored placements per lock. For this screen, call the trade worthwhile only if the lower end of the paired 95% interval on mean lifetime exceeds −50 locks and the pooled candidate count per lock falls by at least 20%. Report every arm, with the actual number of calls at each width. The two other fixed widths show the cost of buying extra search indiscriminately. Do not turn a screen into a performance guarantee.
+
+Use a second matched challenge to assess whether emergency work alone can compensate for cheaper opening moves. At the same seeds with four independent rows every eight locks, use width 24 and the height-dependent policy. Keep the cap and all coefficients fixed. Distinguish this overload test from the primary comparison.
