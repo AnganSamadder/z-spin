@@ -271,7 +271,15 @@ class Opponent {
       try { await this.quit(); } catch (error) { this.error ??= error; }
     }
     process.removeListener('exit', this.kill);
-    this.kill();
+    try {
+      this.kill();
+    } catch (error) {
+      // macOS can reject a group signal while the leader is exiting.
+      // Give Node time to reap it, then retry once for any descendants.
+      if (process.platform !== 'darwin' || error.code !== 'EPERM') throw error;
+      await Promise.race([this.closed, delay(100, undefined, { ref: false })]);
+      this.kill();
+    }
     this.child.stdin.destroy();
     // A launcher can exit while its descendants still have the pipes
     // open. Let them drain normally, bounding cleanup for a stuck child.
