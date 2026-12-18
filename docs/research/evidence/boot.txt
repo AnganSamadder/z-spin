@@ -1,0 +1,33 @@
+before GET / 404
+before GET /index.html 404
+before GET /bundle.js 200
+before GET /wasm/z_spin_engine.js 200
+before GET /wasm/z_spin_engine_bg.wasm 200
+shell GET / 200
+shell GET /index.html 200
+shell GET /bundle.js 200
+shell GET /wasm/z_spin_engine.js 200
+shell GET /wasm/z_spin_engine_bg.wasm 200
+{"winners": 95, "commands": 126, "hardDrops": 40, "replans": 15, "frames": 711, "canvas": [720, 690], "toggle": true, "touched": true, "errors": [], "warnings": [], "times": 238, "debug": "Debug: On", "requests": ["/wasm/z_spin_engine.js", "/wasm/z_spin_engine_bg.wasm"], "toggledOff": true}
+before GET / 404
+before GET /index.html 404
+before GET /bundle.js 200
+before GET /wasm/z_spin_engine.js 200
+before GET /wasm/z_spin_engine_bg.wasm 200
+shell GET / 200
+shell GET /index.html 200
+shell GET /bundle.js 200
+shell GET /wasm/z_spin_engine.js 200
+shell GET /wasm/z_spin_engine_bg.wasm 200
+{"winners": 85, "commands": 111, "hardDrops": 40, "replans": 5, "frames": 679, "canvas": [720, 690], "toggle": true, "touched": true, "errors": [], "warnings": [], "times": 227, "debug": "Debug: On", "requests": ["/wasm/z_spin_engine_bg.wasm", "/wasm/z_spin_engine.js", "/wasm/z_spin_engine_bg.wasm"], "toggledOff": true}
+before GET / 404
+before GET /index.html 404
+before GET /bundle.js 200
+before GET /wasm/z_spin_engine.js 200
+before GET /wasm/z_spin_engine_bg.wasm 200
+shell GET / 200
+shell GET /index.html 200
+shell GET /bundle.js 200
+shell GET /wasm/z_spin_engine.js 200
+shell GET /wasm/z_spin_engine_bg.wasm 200
+{"winners": 90, "commands": 115, "hardDrops": 40, "replans": 10, "frames": 677, "canvas": [720, 690], "toggle": true, "touched": true, "errors": [], "warnings": [], "times": 226, "debug": "Debug: On", "requests": ["/wasm/z_spin_engine.js", "/wasm/z_spin_engine_bg.wasm"], "toggledOff": true}

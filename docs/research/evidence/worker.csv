@@ -1,0 +1,13 @@
+corpus,method,calls,above8,above16,elapsed50Ms,elapsed95Ms,elapsed99Ms,main50Ms,main95Ms,main99Ms,search50Ms,search95Ms,search99Ms
+danger,forecast24-main,384,0,0,2.3,3.4,3.8,2.3,3.4,3.8,1.9,3.0,3.7
+danger,forecast24-worker,384,0,0,2.4,3.6,4.0,0.3,1.2,1.5,1.9,3.0,3.7
+danger,survival12-main,384,0,0,0.9,1.5,1.8,0.9,1.5,1.8,0.5,1.1,1.2
+danger,survival12-worker,384,0,0,0.9,1.6,2.1,0.3,1.1,1.6,0.5,1.1,1.2
+danger,tuned48-main,384,0,0,2.9,4.4,5.9,2.9,4.4,5.9,2.4,4.4,5.9
+danger,tuned48-worker,384,0,0,2.9,4.5,6.1,0.2,1.0,1.6,2.4,4.3,5.9
+mixed,forecast24-main,3072,0,0,1.6,2.6,3.1,1.6,2.6,3.1,1.3,1.9,2.3
+mixed,forecast24-worker,3072,0,0,1.7,2.6,3.4,0.3,1.1,1.7,1.3,1.8,2.3
+mixed,survival12-main,3072,0,0,0.6,1.4,1.8,0.6,1.4,1.8,0.3,0.5,0.6
+mixed,survival12-worker,3072,0,0,0.7,1.5,2.2,0.3,1.1,1.8,0.4,0.5,0.7
+mixed,tuned48-main,3072,0,0,2.6,3.7,4.1,2.6,3.7,4.1,2.3,3.0,3.3
+mixed,tuned48-worker,3072,0,0,2.6,3.7,4.3,0.2,1.2,1.7,2.3,3.0,3.2
