@@ -1,0 +1,116 @@
+{
+  "commands": {
+    "l": "move_left",
+    "r": "move_right",
+    "t": "rotate",
+    "z": "rotate_ccw",
+    "u": "rotate_180",
+    "h": "hold",
+    "L": "move_to_left",
+    "R": "move_to_right",
+    "!": "hard_drop",
+    "v": "soft_drop",
+    "d": "move_down"
+  },
+  "games": [
+    {
+      "seed": 277358,
+      "turn": 70,
+      "style": "Defensive",
+      "choices": 34,
+      "branches": 0,
+      "opening": "L!hR!vR!hLz!h!hl!l!Lu!R!r!vuR!hvu!R!lu!Lz!Rl!zR!ht!vtl!tL!rt!Ru!Lt!ltvt!rrt!R!vt!h!!rrt!htL!vLz!Rz!ht!Lz!ll!rr!vru!zR!Lu!!Rt!hvR!hl!tL!vL!u!hrr!zR!Ru!hL!h!tR!hvRvz!hvRt!ll!tL!Lr!!rr!u!zR!L!Rz!hvL!ru!rr!lu!hRt!",
+      "solution": "L!"
+    },
+    {
+      "seed": 277641,
+      "turn": 36,
+      "style": "NineZero",
+      "choices": 51,
+      "branches": 0,
+      "opening": "hrr!!L!hlz!hRl!hL!r!hRvt!!ll!r!tR!Rlu!hL!rr!l!L!h!rr!L!R!hLu!hu!rr!Rt!Rt!hL!h!Rz!hL!hlu!r!zR!L!r!",
+      "solution": "hRt!"
+    },
+    {
+      "seed": 277135,
+      "turn": 33,
+      "style": "Balanced",
+      "choices": 51,
+      "branches": 0,
+      "opening": "R!L!!hrt!hRl!hR!l!L!Lz!vRz!hvru!hlz!h!tL!R!hvLu!hRlu!h!Ru!hvru!l!hLz!zR!hlu!hLt!r!hl!Rz!hr!tL!Rt!vL!",
+      "solution": "vR!"
+    },
+    {
+      "seed": 277411,
+      "turn": 68,
+      "style": "Right",
+      "choices": 34,
+      "branches": 0,
+      "opening": "L!h!ll!hrt!Ru!lu!Lz!hRt!vR!tR!hvru!Lvt!l!hz!hrt!hLt!Rvt!Rz!t!hr!htL!hvL!hRz!hll!tR!hr!lu!hL!rt!l!Rz!vu!hLu!r!Rz!htR!hL!lz!!Lu!Rz!hll!hLu!hrr!tR!L!hRvt!l!r!h!zR!Rt!hRz!hrt!L!l!zR!hLu!lvt!hLz!vt!Rvt!hR!ht!vrz!!Lu!",
+      "solution": "hvt!"
+    },
+    {
+      "seed": 277714,
+      "turn": 342,
+      "style": "Spin",
+      "choices": 46,
+      "branches": 0,
+      "opening": "hL!hzR!vR!hL!!l!ll!R!hrtvt!R!vzR!hLu!hvt!rtvt!hr!Lr!htL!Rt!vRt!hvL!t!Rt!Rlz!h!hR!htL!vR!hLt!r!hlzvz!Ru!vru!R!hll!l!R!vtR!l!!Lzvz!Lz!Rt!hvRt!vtl!zR!hlz!!htL!rt!hz!hRl!tL!Lt!zR!t!ll!L!hrrtvt!ll!R!hl!L!hz!hRu!L!hR!tR!r!vRt!hll!vzR!L!hr!vuR!htL!hvL!z!ht!Rlu!l!htR!vRu!rru!vRu!hL!hvlt!ht!hvu!Lz!zR!Lu!hr!hRz!hzvz!tR!l!vRt!r!tL!Lz!hrt!hvLtvt!ll!t!hR!hR!llu!rr!Ru!htL!hvL!!vL!hvt!rrz!Rt!Rz!Rt!rz!hllu!Lu!R!hR!z!hvRt!hr!vt!hLu!zR!u!r!z!Lt!L!hll!hr!Rvt!hLz!zR!Lz!vrz!hR!R!hll!hLu!vt!hr!Rlz!R!hL!lu!htL!hvL!Ru!hLz!rt!z!ht!lz!hrrt!zR!Ru!vL!Lz!hr!z!hRz!hRlu!tR!hlz!!hLt!hzR!hvRt!hRlz!Rt!lz!hvlt!tL!t!hL!l!rtvt!hzR!rr!hrrt!zR!tR!L!ht!htL!hvR!hrt!Lt!zvz!lz!Rz!z!rr!hLz!hR!u!Lu!hR!vRt!hvt!hLr!Rl!htL!hRt!rzvz!hvL!!hrrt!hlz!zR!Lu!hRz!hr!R!hll!hvLt!lu!vrz!hlz!!hR!hRl!l!Lzvz!L!Rt!hrrt!!hLu!vt!Ru!hLu!hRz!Rt!hL!r!zR!hlz!r!hrr!vru!Rt!Lu!Lt!hLz!vt!t!hrr!Rt!hu!rr!tL!hzR!L!hvlt!!t!Rt!hzR!htL!rr!hRt!L!hvt!hrrvt!Lz!htR!hlu!hr!tL!Rzvz!Rt!hLt!vRz!!L!hRz!hvtlvt!vt!h!vlt!!R!tL!tR!hRz!hrt!Rl!llu!hz!hr!L!htR!lz!t!hL!Rl!hRu!vt!!Lz!hRlu!llz!L!hRt!lz!hL!ru!hRz!ru!Rt!vu!Lz!h!tL!Rt!lz!hvRt!hvLu!vRt!hlz!Lz!Rt!rz!vRt!lz!z!Rl!Lu!rt!tR!rt!hRl!hru!lz!",
+      "solution": "Lzvz!"
+    },
+    {
+      "seed": 277010,
+      "turn": 306,
+      "style": "Spin",
+      "choices": 51,
+      "branches": 1183,
+      "opening": "hR!r!L!R!hLt!hltvt!h!vt!hLz!rrt!vzu!hRtvt!R!Lt!tL!u!R!Rlz!hl!t!L!R!r!lzvz!hRvz!hLz!Rlt!Lt!rr!lz!rz!t!Rt!h!hrrt!h!lz!tL!hRz!ll!tR!hLt!htL!Rl!llu!L!rr!hRtvt!hl!hRz!tR!hL!hl!rtvt!htL!vR!r!!hrrt!htL!Ltvt!hrt!Lt!hl!l!hRz!tR!hRl!Lz!h!hR!hllzvz!hvu!hl!llz!hLz!rrt!hRt!ht!zR!vRt!hLu!z!ru!Lz!hRl!vlt!zR!hLz!h!vur!hR!vzL!vR!!tL!ht!hrt!Rvt!hRt!L!t!Rlz!hr!Lvt!hllz!lt!hRt!hl!L!lz!htR!vt!hRl!t!hL!vLu!z!hrt!Lvt!llz!rt!Rl!htR!hRz!hLt!tL!zvz!hvR!hu!ht!hR!Lvt!hl!Lt!vlt!R!htL!rrt!R!vt!u!z!Lz!hvL!t!R!Rz!hLz!hrt!r!Rz!Rt!hlvz!zR!hz!hL!htL!Lz!hvLt!rt!ll!Rl!hR!hvz!R!vRt!lt!Lu!Rz!Lt!r!Lz!hz!hRt!ll!htL!hrt!zR!hzvz!hl!Lr!Rlzvu!vu!hL!hz!Ru!t!hLt!Rvt!rt!hll!Rt!Lz!Ru!r!hlvu!hLt!htL!hRu!ht!lz!hRl!tR!hLr!Rt!htL!hlz!z!vu!rru!vur!R!tL!vRt!t!hllvt!lt!hR!Lt!ht!hRt!L!L!rr!hvt!Lt!Rlt!rt!hRu!z!Rz!hvzru!ht!hzR!Lvt!hll!hl!rrt!hLzvz!hRt!rt!hz!tL!hLr!tR!hr!rrt!hRt!l!Lu!Rz!hrt!Lz!h!llzvz!L!R!lu!hrr!zR!hLz!Rz!hru!R!r!llu!ll!R!tL!Rt!vR!Lt!lt!Rz!Lu!r!hLt!htL!z!Lt!L!vRt!hrr!vz!hlz!h!hzR!lz!z!Lz!hRt!ht!rr!Lu!R!lz!Rt!Lz!rrt!Rltt!h!hvt!hr!Lu!",
+      "solution": "Ru!z!"
+    },
+    {
+      "seed": 277307,
+      "turn": 112,
+      "style": "Right",
+      "choices": 26,
+      "branches": 760,
+      "opening": "hl!L!ll!Rz!hrr!vz!lu!rr!Lz!Rt!htR!hvR!rr!ht!lz!r!hRz!hvR!Lu!hlz!hL!t!rr!tR!hzR!hLz!llu!hllu!t!R!hL!Lu!hl!rru!t!hL!hR!vzr!Rz!htL!hlz!hRt!hL!!hvur!Rt!z!vR!hvR!Lt!lu!tL!rt!L!!r!lz!hlu!hL!Rvt!L!tR!Rt!Rlu!hRt!hvRz!t!hlz!hLz!hRl!tL!rt!hrt!hz!rr!hRz!ll!ll!tR!lz!hLz!rt!lu!hrt!Lz!tR!Rl!hlu!Ru!hlt!hLt!lu!hR!tL!vru!rrt!hRt!vLu!ht!Rz!hL!hzR!!hlz!vt!hRz!ht!Ru!hvrz!Lu!z!",
+      "solution": "hL!Lt!"
+    },
+    {
+      "seed": 277027,
+      "turn": 206,
+      "style": "Right",
+      "choices": 34,
+      "branches": 900,
+      "opening": "hrr!h!L!ll!Lz!hRl!h!rr!Rz!rt!lu!tL!htR!Rt!hu!tR!L!vru!vR!vLz!hz!r!tL!lu!hvu!Rz!hL!hz!R!r!L!hr!Lz!hllu!zR!hLz!lz!hru!hRz!tL!Rz!Lt!z!r!tR!hll!vur!hrrt!Lz!L!Lt!Rt!ht!Rz!vt!hvzr!h!vtR!Rz!!hlz!!L!tR!hvu!Lz!Rl!!hL!hl!Rz!L!t!ll!rr!htR!Lz!Rt!vRu!hvRt!hlu!htL!hvz!z!Lr!Ru!Ru!rt!Lt!Lz!hRl!tR!hrrt!lt!tL!Rz!t!hr!llu!l!!Rl!L!Lt!htR!t!vzr!tL!hRz!ll!tR!hl!rru!hLz!Rt!rz!hrr!hL!hl!zR!vuR!lz!l!vur!hR!hr!L!hLz!Rz!lu!Rt!hrt!hl!rt!tL!hRt!hllu!tL!vlt!rt!Lz!Ru!z!ll!r!Rt!rrt!hL!Rvz!vlt!vRt!L!!h!hvu!hRu!Lz!z!llu!hr!hR!lu!hrr!Lz!hRt!hvz!Rt!l!hLvt!hvR!hu!Lt!hLz!vRz!hrt!Rz!!L!hlu!zR!Lt!tL!hvR!h!rt!hL!vlt!Rt!Rz!rt!l!zR!Lz!hl!L!Rz!hvrz!hRt!L!hvR!z!hvtl!htR!hvRu!hz!",
+      "solution": "hrt!hRz!"
+    },
+    {
+      "seed": 277028,
+      "turn": 42,
+      "style": "Aggressive",
+      "choices": 51,
+      "branches": 1259,
+      "opening": "R!L!vR!l!Lu!R!hu!rr!hLz!lz!h!hzR!hvRu!Lt!hLz!R!lz!hr!r!Rlu!hR!tL!hL!vR!!l!hRu!!L!hrt!Rt!Rlz!hL!vtL!t!zR!ll!tL!hl!Rlu!hR!",
+      "solution": "vRz!hLz!"
+    },
+    {
+      "seed": 277808,
+      "turn": 26,
+      "style": "Balanced",
+      "choices": 34,
+      "branches": 1772,
+      "opening": "R!L!l!hvur!Lu!hR!z!r!lz!L!Rvt!hRt!l!vur!Lz!hlu!Rt!hvt!vz!Rvt!Lz!zR!ll!lu!hL!",
+      "solution": "hRl!vu!"
+    },
+    {
+      "seed": 277015,
+      "turn": 124,
+      "style": "Balanced",
+      "choices": 43,
+      "branches": 1993,
+      "opening": "R!hL!h!hL!!rr!hzR!lz!Rz!!L!vrz!R!hll!Rt!tL!hlz!hru!hLz!vzR!tR!Rlu!!vLz!z!tL!l!hR!vru!vt!hLt!u!hRz!vLu!Rl!Lu!h!hvu!lz!tR!hLz!R!vR!t!hR!L!vu!Ru!llu!tL!vL!!rt!Rz!zR!z!Lt!Lz!Lu!ru!Rz!l!zR!vrz!Rz!t!Lz!tL!vL!r!hR!hvru!lu!Rt!Lt!hvz!t!hrr!tL!R!ru!Ru!Lt!r!l!Ru!L!Ru!vR!R!ll!hLz!l!ht!vur!Lz!lz!zR!tL!R!hvR!l!!hLt!rr!hRt!lu!r!Lz!h!R!lz!hr!zR!tL!vR!hLt!hl!hRz!vt!zR!Lz!t!",
+      "solution": "vtl!vRt!"
+    }
+  ]
+}
