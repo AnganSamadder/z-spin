@@ -81,6 +81,7 @@ npm test
 npm run test:browser
 cargo test --manifest-path ../engine/Cargo.toml --locked
 npm run test:wasm
+(cd ../engine/visitor && bash test.sh)
 ```
 
 To play a reproducible game, save the inputs and inspect the recording, run these commands from `tetris`.
@@ -93,6 +94,14 @@ node bench/inspect.cjs "$work/flood.zspin"
 ```
 
 A zero budget here selects a fixed amount of search work. Browser games have deadlines. Benchmark the actual worker with [the live runner](tetris/bench/live.cjs). The [opponent arena](tetris/bench/arena.md) and [offline player](tetris/bench/tbp-player.md) are separate tools for local testing.
+
+## Z-Spin Arc and visitor engine
+
+The current tree includes the sealed Z-Spin Arc (`edition5`) upgrades on top of the Phase 1 rebuild:
+
+* **Blind and Climb surface evaluation** ([`engine/src/planner/blind.rs`](engine/src/planner/blind.rs), [`integer.rs`](engine/src/planner/blind/integer.rs)) scores shortlisted full-queue Strong Blind, Max Blind, and warned Climb boards with a fixed integer table (`pace.i8`) using packed 4×16-bit sums in WebAssembly while keeping approaching rise costs separate.
+* **40-line Sprint endgame and worker replies** ([`sprint.rs`](engine/src/planner/sprint.rs), [`endgame.rs`](engine/src/planner/prepare/endgame.rs), [`planner.worker.ts`](tetris/src/planner.worker.ts)) widen reveal coverage and use a six-layer provisional reply on closing turns 94–99 so tight deadlines do not drop proven 100-piece finishes.
+* **Independent competitive visitor** ([`engine/visitor/README.md`](engine/visitor/README.md)) is a separate Rust crate, CLI, and WebAssembly JavaScript client built for an independent battle referee’s ruleset and attack accounting. No external opponent executables or opponent weights are included.
 
 ## Follow the rebuild
 
