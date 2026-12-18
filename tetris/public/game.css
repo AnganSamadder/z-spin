@@ -1269,3 +1269,19 @@ dialog .spawn-result p,#debugPanelRoot .spawn-result p{color:var(--ink);font-siz
  .spawn-test .spawn-side{margin-bottom:6px}
  .spawn-test .spawn-side~.spawn-result{grid-template-columns:164px minmax(0,1fr);margin:7px 0 5px}
 }
+
+/* Make room for the extra retry button when a long replay label wraps. */
+@media(min-height:521px) and (max-height:710px){
+  #comparisonDialog:not(.guided,.trial,.exchanges):has(#pairGuide:not([hidden])){padding:12px}
+  #comparisonDialog:not(.guided,.trial,.exchanges):has(#pairGuide:not([hidden])) #pairInfo{font-size:.84rem;line-height:1.35;margin-bottom:8px}
+  #comparisonDialog:not(.guided,.trial,.exchanges):has(#pairGuide:not([hidden])) #pairNote{font-size:.8rem;line-height:1.35;margin-top:7px}
+}
+@media(min-height:521px) and (max-height:560px){
+  #comparisonDialog:not(.guided,.trial,.exchanges):has(#pairGuide:not([hidden])){
+    padding-block:7px;
+    & h2{margin-bottom:0}
+    & #pairInfo{margin-block:4px}
+    & .pair-board{margin-block:4px 3px}
+    & .pair-seek{margin-block:0 3px}
+  }
+}

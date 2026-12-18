@@ -30,7 +30,7 @@ import { icon } from './Icons';
 import { fieldFigure } from './FieldFigure';
 import { cells } from '../wasm/Route';
 import { finesse } from '../wasm/Finesse';
-import { hintCapacity } from '../wasm/PressureReview';
+import { blindOdds, hintCapacity } from '../wasm/PressureReview';
 import { spawnTest, replayTest } from './SpawnTest';
 
 function item<T extends keyof HTMLElementTagNameMap>(
@@ -903,6 +903,33 @@ function hintPlan(
   return plan;
 }
 
+type BlindOdds = NonNullable<ReturnType<typeof blindOdds>>;
+
+function riskLabel({ lost, total }: BlindOdds) {
+  return 'Loss risk ' + Math.round((1000 * lost) / total) / 10 + '%';
+}
+
+function riskDetail(odds: BlindOdds) {
+  return riskLabel(odds) + ' (' + odds.lost + ' of ' + odds.total + ' outcomes)';
+}
+
+function outlook(odds: BlindOdds, picking: boolean) {
+  const wave =
+    odds.due === 0
+      ? 'No wave on this move.'
+      : odds.due === 1
+        ? 'A wave is due this move.'
+        : 'A wave has a 1 in ' + odds.due + ' chance of rising now.';
+  const label = item(
+    'p',
+    (picking ? '' : riskDetail(odds) + '. ') +
+      wave +
+      ' Risk covers this lock and the next spawn. Each possible timing, size and piece gets equal weight.',
+  );
+  label.id = 'blindOutlook';
+  return label;
+}
+
 function landingPicker(pilot: Pilot, patterns: boolean, host: HTMLDialogElement) {
   const list = item('div', '', 'landing-list');
   list.id = 'hintLandings';
@@ -927,17 +954,31 @@ function landingPicker(pilot: Pilot, patterns: boolean, host: HTMLDialogElement)
     );
     if (safe < 1) cap.classList.add('at-risk');
     const detail = quantity(target.lines, 'line') + ' · ' + quantity(hint.commands.length, 'input');
+    const odds = blindOdds(hint);
     const choose = item('button', 'Use move ' + (i + 1));
     choose.setAttribute(
       'aria-label',
-      choose.textContent + ', ' + title + ', ' + detail + ', ' + cap.textContent,
+      choose.textContent +
+        ', ' +
+        title +
+        ', ' +
+        detail +
+        ', ' +
+        cap.textContent +
+        (odds ? ', ' + riskDetail(odds) : ''),
     );
     choose.setAttribute('aria-pressed', String(hint === pilot.ready));
     choose.onclick = () => {
       if (!pilot.selectHint(hint)) return;
       host.close();
     };
-    fig.append(cap, item('p', detail));
+    fig.append(cap);
+    if (odds) {
+      const risk = item('p', riskLabel(odds), 'blind-odds');
+      risk.title = riskDetail(odds);
+      fig.append(risk);
+    }
+    fig.append(item('p', detail));
     if (hint.game.dig && result.status !== 'hidden') {
       const gap = digGap(hint);
       const effect = gap
@@ -1124,6 +1165,7 @@ export function analysis(
       root.append(
         item('p', 'The route follows your latest input. Search totals are from the original hint.'),
       );
+    const picking = !locked && pilot?.ready === proof && pilot.hintCount > 1;
     if (!locked && pilot?.purpose === 'hint' && pilot.ready === proof) {
       const spawn =
         survivalMode(proof.game.mode) && result.status !== 'hidden'
@@ -1133,8 +1175,9 @@ export function analysis(
       if (plan) root.append(plan);
       else spawn?.show(proof, [proof.target]);
       if (spawn) root.append(spawn.panel);
+      const odds = blindOdds(proof);
+      if (odds) root.append(outlook(odds, picking));
     }
-    const picking = !locked && pilot?.ready === proof && pilot.hintCount > 1;
     if (picking) {
       root.append(
         item('h3', 'Choose a landing'),

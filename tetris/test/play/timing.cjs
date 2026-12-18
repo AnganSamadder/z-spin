@@ -586,7 +586,10 @@ scenario('Outlast your own survival finish and reject an incorrect local target'
   assert.match(await text(page,'replayError'),/saved finish/);
   assert.ok(await page.locator('#replayDialog').isVisible());
   await page.selectOption('#ghostExample','opener');
-  await click(page,'tryRace');await frame();
+  await click(page,'tryRace');
+  // A frame on the simulated clock does not complete the hosted example's fetch.
+  await page.locator('#replayDialog').waitFor({ state: 'hidden' });
+  await frame();
   assert.equal(await text(page,'rivalPending'),'Out on piece 7');
 },{viewport:{width:320,height:568},hasTouch:true,isMobile:true});
 
