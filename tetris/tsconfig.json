@@ -11,7 +11,7 @@
     "rootDir": "./src",
     "sourceMap": true,
     "lib": ["dom", "esnext"],
-    "types": ["phaser"]
+    "types": []
   },
   "include": [
     "src/**/*.ts"
