@@ -1,0 +1,8 @@
+# How much did the search add?
+
+Fixed on 14 December 2026, 00:20 UTC. Compare the repaired Classic players to the new Survival profile. Use v97check, identical five-piece previews, and matched fresh starts. Keep the public rules, input verification and default Strong settings. The earlier players search one piece at a time and may use less CPU and information. This measures the difference between the shipped options. It cannot isolate just one algorithm or show an equal-time advantage.
+
+* [Steady pressure](regular97.json) gives each player 128 deals per mode, capped at 5,000 pieces on Pulse, 10,000 on Surge and 25,000 on Flood. The earlier million-piece Flood deal is excluded.
+* [Irregular and heavy pressure](irregular97.json) gives each player 256 other deals per mode, capped at 5,000 pieces on Survival, Blind and Torrent, and 500 on Climb. Dig 10 and Dig 16 use the same 256 deals and count how many pieces the player needs to finish. Report failures separately.
+* Compare to all five Classic profiles. Highlight Cheese on Flood and Blind as a preselected reference. Separately identify the strongest Classic on each set, with a selection caveat. Retain regressions and short losses. Resample whole deals, count the shortest quarter and report both caps and means. A result at the cap means the player was still alive.
+* Check seed, profile, configuration and lock counts. Keep diagnostics on any validation error. Never silently replace the seed. Preserve valid partial blocks across interruptions, rerun incomplete blocks, verify saved prefixes and exclude duplicate rows. This comparison can take several hours under load. The offline decision count is more reproducible than the measured elapsed time.

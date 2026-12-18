@@ -1,0 +1,21 @@
+# Play Quick with very few previews
+
+On December 15 at 01:04 UTC I set up this comparison after finding a [two-piece escape](../../rescue/wave/bag/README.md) in Quick. The help available to Quick varies drastically with the number of previews. With five previews it can compare fields up to five pieces away. With none, it usually compares only the immediate lock. The stronger player spends extra time in both settings.
+
+## Change one switch
+
+Start from [v125safe](../../history/README.md). Keep the exact first move, width 12, depth limit five, cache policy, weights, guard for the last wave, hold rules and public visibility. Try the existing one-draw forecast at the far end of the ordinary search. Each candidate gets to try remaining pieces from the public bag. The cost reflects the replies the player can choose *after* a draw. Do not turn on the continuation vote, peek at the next piece or extend the hint through a guess. Do not alter the worker's provisional answer. Limit the test to Survival in solo pressure modes on Quick. One candidate only.
+
+Test each preview count from zero through two separately. More previews are out of scope. Try the changes in order, starting at zero. Advance only the consecutive preview counts that pass from zero. Measure the rest even if the first fails. A singleton bag already lets the player infer a piece on its own. Keep that deduction.
+
+## New games
+
+Compare on the same seeds with no time limit. Start each game with a clean cache, alternating which player goes first. Test **384 deals** for each of Survival, Blind survival, Flood and Torrent. Stop at a loss or 500 placements. Deal `i` from 0 through 383 uses **2820001 + 1000 × previews + i** in every mode. This makes it possible to compare the same piece sequence with and without warnings. The recorded game inputs still change after a player uses Hold. Also try **96 deals** in each of Pulse, Surge and Climb on each preview count starting at 2825001 + 1000 × previews. Keep these as checks for regressions. Use the first four deals 2819001–2819004 as short smoke tests only. Never fit weights to any of these games.
+
+The primary result for each count is the change in mean length across the four main modes. Report the shortest quarter separately in each mode, then average the four changes. Include capped games, the losing placement and every regression. Bootstrap 20,000 whole deals with replacement, preserving all four modes and both players from each seed. Recalculate the lowest quarter separately for each player and each mode on each draw. Report a 95% percentile interval for each preview count, with seed 658 + previews. The settings are separate comparisons. Do not pool them.
+
+## Before changing the game
+
+Require at least a 5% improvement in primary mean lifetime with a positive lower bound, an increase in the mean of the shortest quarters and no individual mode losing more than 2% of its mean. Include the other three modes in that last check. Use the actual WebAssembly and game. Verify every command, spin, clear, score and arrival of garbage against independent rules. Require no illegal locks, discarded first targets or interrupted searches. Quick can spend at most 0.30 extra ms of planner CPU per placement averaged across the primary games and must remain below 0.50 ms overall there. A mean does not bound a single response. Record the tails separately.
+
+A qualifying setting earns a change to the host in a disposable build. Reproduce the game digests from the normal preset without overriding any options. Compare with v125safe using the shipped game at 30 pieces per second on local Chromium at normal speed and 4× CPU slowdown. Use separate seeds 2829001 through 2829004 for the four main schedules with all qualifying preview counts. Stop at 120 locks or loss and verify the downloads. Count real fallbacks and differences from untimed selection. Require zero stale or invalid moves, at least 95% actual full answers at normal speed and at least 90% at 4× slowdown after the first lock, with the chosen forecast completed when the exact search calls for one. Report the first lock too. Check unrelated settings including other profiles, modes, larger previews and the fast provisional move. A legitimate new line can lead to a worse game on a given seed. Preserve those examples.

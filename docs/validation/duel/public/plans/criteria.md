@@ -1,0 +1,9 @@
+# Decision rule fixed before the test games
+
+The population of interest is simultaneous Duel against the supplied Tempo Strong with five previews and 350 locks. Use the recommendation of select.cjs on a second development sample. Freeze that one rule and its constant-prior counterpart before seeing the confirmation seeds. Keep the remaining policies descriptive.
+
+1. Run seeds 2020001–2022048. For each seed, run both seats for the chosen policy, ordinary Tempo and the same policy with only the training priors. Each faces unchanged Tempo. Keep solver work, previews and cap fixed. Ties score half.
+2. Require the primary policy to gain at least 1.5 percentage points over unchanged, with both 95% paired bootstrap lower limits above zero against unchanged and the prior. Preserve complete seed pairs when resampling. Require all scheduled games, valid proofs and no invalid commands. Require mean CPU per decision within 10% and mean elapsed search time within 15% of each control. No optional extension of this test.
+3. Check transfer on another 512 paired seeds 2023001–2023512, evenly split between Tempo Max and Combo. These opponents did not participate in choosing a policy. Treat a pooled decline or a decline larger than 3 pp on either as a reason for caution. The intervals describe the precision of the transfer test.
+4. Test shortened previews as diagnostics. Deployment, if supported, is limited to the tested five-preview Strong policy in Duel. Keep other styles, Solo, Live duel, quick searches and short queues on their existing path.
+5. Analyze the first changed command on the first 512 confirmation seeds. Record errors against the send actually observed after that exchange. These counts describe the games where the policies separated. They cannot attribute a whole game's result to just that forecast. Additional feature removals and equal-cost comparisons are sensitivity checks only.
