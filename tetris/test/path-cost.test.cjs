@@ -77,7 +77,7 @@ test('changing Survival prices in a reused engine never changes the chosen move 
 
 test('only Blind with five previews opts into fitted prices at Max', () => {
   for (const [mode, width] of [
-    ['blind', 80],
+    ['blind', 64],
     ['torrent', 112],
   ]) {
     const game = new Round(mode, 2580000);
@@ -89,8 +89,9 @@ test('only Blind with five previews opts into fitted prices at Max', () => {
     if (eligible) {
       assert.equal(sameArgs.blindRisk, true);
       assert.equal(args(sameArgs)[0], 7);
-      assert.equal(args(options)[0], 4);
-      delete sameArgs.blindRisk;
+      assert.equal(args(options)[0], 7);
+      assert.equal(args(options)[14], 64);
+      assert.equal(args(options)[21], state.quietLocks);
     } else delete sameArgs.carryCosts;
     assert.equal(args(options)[13] === 21, eligible);
     assert.deepEqual(options, sameArgs);
@@ -116,7 +117,12 @@ test('Max can keep room for all seven rows on piece 55 without knowing the wave'
   assert.equal(s.warning, null);
   assert.equal(s.incoming, 0);
   const plan = solve(wasm, s, 'Survival', max);
-  const old = solve(wasm, s, 'Survival', { ...max, carryCosts: false });
+  // At width 64 both prices choose O. Keep the original width and observation
+  // for this comparison so that only the fitted prices change.
+  const previous = { ...max, width: 80, blindRisk: false };
+  const old = solve(wasm, s, 'Survival', { ...previous, carryCosts: false });
+  const fitted = solve(wasm, s, 'Survival', previous);
+  assert.equal(fitted.candidates[0].type, 'O');
   assert.equal(old.candidates[0].type, 'I');
   assert.equal(plan.candidates[0].type, 'O');
   const again = solve(wasm, s, 'Survival', max);

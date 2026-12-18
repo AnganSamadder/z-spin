@@ -207,7 +207,7 @@ test('the timed Blind search can spend the unused layers on more boards under pr
   }
 });
 
-test('five-preview Blind risk requires Strong Survival and five real previews', () => {
+test('five-preview Blind risk requires Strong or Max Survival and five real previews', () => {
   const round = new Round('blind', 42);
   const input = observe(round, 5);
   const search = strength('Survival', 'strong', 'blind', 'Survival', 5);
@@ -231,7 +231,7 @@ test('five-preview Blind risk requires Strong Survival and five real previews', 
     assert.equal(wire(changed).length, 0);
   }
   for (const options of [
-    strength('Survival', 'max', 'blind', 'Survival', 5),
+    strength('Survival', 'max', 'blind', 'Survival'),
     strength('Survival', 'strong', 'torrent', 'Survival', 5),
     strength('Survival', 'strong', 'blind', 'Spin', 5),
     { ...search, blindRisk: false },
@@ -261,4 +261,34 @@ test('a five-preview cached landing still pays for the current public age', () =
     costs.add(shared.cost);
   }
   assert.ok(costs.size >= 2);
+});
+
+test('Max uses only the public quiet count for its full-preview Blind request', () => {
+  const input = observe(new Round('blind', 1460), 5);
+  const search = strength('Survival', 'max', 'blind', 'Survival', 5);
+  const wire = (args, queue = input.queue) => wasm.plan(input.rows, input.garbage, queue, args, 0);
+  for (const quietLocks of [0, 7, 14]) {
+    const args = requestArgs({ ...input, quietLocks }, 'Survival', search);
+    assert.deepEqual([args[0], args[13], args[14], args[21]], [7, 21, 64, quietLocks]);
+    assert.ok(wire(args).length);
+    assert.equal(wire(args, input.queue.slice(0, 5)).length, 0);
+    for (const [index, value] of [
+      [21, -1],
+      [21, 15],
+      [13, 18],
+      [10, 1],
+      [11, 1],
+      [19, 0],
+    ]) {
+      const invalid = args.slice();
+      invalid[index] = value;
+      assert.equal(wire(invalid).length, 0);
+    }
+  }
+  for (const previews of [0, 1, 2, 3, 4, undefined]) {
+    const shorter = strength('Survival', 'max', 'blind', 'Survival', previews);
+    assert.equal(shorter.width, 80);
+    assert.equal(shorter.blindRisk, undefined);
+    assert.equal(requestArgs(input, 'Survival', shorter)[0], 4);
+  }
 });

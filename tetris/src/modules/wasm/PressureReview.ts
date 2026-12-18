@@ -5,7 +5,15 @@ import type { Match, Replay } from '../logic/Match';
 import { fromPosition } from '../logic/Layout';
 import type { Turn } from '../logic/Round';
 import { observe, occupancy, type Observation } from './Planner';
-import { spawnLimit, guardedProbe, verifyPressure, type Probe, type WasmProbe } from './Escape';
+import {
+  capacity,
+  possibleSpawns,
+  spawnLimit,
+  guardedProbe,
+  verifyPressure,
+  type Probe,
+  type WasmProbe,
+} from './Escape';
 export { capacity, probe, witness, type WasmProbe, type LineStep } from './Escape';
 import type { Proof } from './Proof';
 
@@ -20,6 +28,37 @@ export function hintCapacity({ input, rows, target, result }: Proof): number {
   if (result.status === 'hidden') return -1;
   const index = target.hold && input.held < 0 ? 2 : 1;
   return spawnLimit(rows, input, index).capacity;
+}
+
+// Treat the remaining intervals, wave sizes and public spawns as equally
+// likely. Include overflow and a failed next spawn in one event. Never read
+// the seed, an unrevealed piece, the actual rise or a later action.
+export function blindOdds({
+  input,
+  target,
+  result,
+  rows,
+}: Pick<Proof, 'input' | 'target' | 'result' | 'rows'>) {
+  const age = input.quietLocks;
+  if (age === undefined || !Number.isInteger(age) || age < 0 || age >= 15) return null;
+
+  const intervals = 15 - Math.max(4, age);
+  const due = age >= 4 ? intervals : 0;
+  const next = target.hold && input.held < 0 ? 2 : 1;
+  const pieces = possibleSpawns(input, next);
+  if (!pieces.length) return null;
+  const total = pieces.length * intervals * 7;
+  if (result.status === 'hidden') return { lost: total, total, due };
+
+  let lost = 0;
+  for (const kind of pieces) {
+    const room = capacity(rows, kind)!;
+    // A blocked spawn without a rise loses on every remaining interval.
+    // Otherwise at most one interval rises now, with seven possible sizes.
+    if (room < 0) lost += intervals * 7;
+    else if (due) lost += 7 - room;
+  }
+  return { lost, total, due };
 }
 
 export interface PressurePoint extends Probe {
