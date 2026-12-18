@@ -1,6 +1,7 @@
 # Rust/Cargo
 engine/target/
 engine/pkg/
+engine/visitor/target/
 
 # Node.js
 node_modules/
