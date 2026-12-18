@@ -1,0 +1,7 @@
+# Five visible previews against Sold Slear 1.4
+
+Adapt the public S2 lab's unmodified WASM build and champion base profile to accept Z-Spin's active piece plus five previews. Give it a fresh board snapshot on every decision and the same observed bag remainder, combo, back-to-back flag and hold as the other engines. No pending rows or hidden hole positions. Its own rules for search and chain value still differ from the local game. Reinstantiate at each game. Allow upstream tree reuse during a game and record how often it happened.
+
+Test Tempo at width 48, depth 6 and the compact generator against 2,048 selections (published profile) on seeds 61,001–61,064 with swapped sides. Also test 256 selections on 61,001–61,128 as a separate, faster mode. The selection count is a search budget, not milliseconds. Measure actual turn times and retain the earlier referee and paired analysis.
+
+In the first compatibility smoke test, the engine selected a non-T mini that could not finish with the requested rotation. The referee only scores T-spins. Require the exact four cells and hold decision. For non-T rotations count these declarations separately, then allow any path to the selected cells. For a T-spin still require a grounded final rotation. Give no other placement if routing fails. Treat failures as invalid. This is a local adaptation. Results cannot represent native performance under the upstream rules.
