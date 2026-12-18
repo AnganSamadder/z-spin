@@ -103,8 +103,16 @@ export function strength(
   const versus = profile === 'Tempo' && (!mode || duel(mode));
   const digging =
     profile === 'Survival' && requested === 'Survival' && (mode === 'deep' || mode === 'dig');
-  const maxWidth =
-    survival && (mode === 'torrent' || mode === 'climb' || mode === 'burst') ? 112 : wide ? 80 : 48;
+  const blind = survival && mode === 'blind' && requested === 'Survival';
+  // Full-preview Max spends some of the beam budget on comparing risky fields.
+  const wideBlind = blind && quality === 'max' && previews === 5;
+  const maxWidth = wideBlind
+    ? 64
+    : survival && (mode === 'torrent' || mode === 'climb' || mode === 'burst')
+      ? 112
+      : wide
+        ? 80
+        : 48;
   return {
     width: quality === 'max' ? maxWidth : profile === 'Tempo' ? 48 : 24,
     depth: 6,
@@ -125,11 +133,10 @@ export function strength(
       requested === 'Survival' &&
       quality === 'strong' &&
       (previews === 3 || previews === 4) && { widenTucks: true }),
-    ...(survival &&
-      mode === 'blind' &&
-      requested === 'Survival' &&
-      quality === 'strong' &&
-      (previews === 3 || previews === 4 || previews === 5) && { blindRisk: true }),
+    ...((wideBlind ||
+      (blind && quality === 'strong' && (previews === 3 || previews === 4 || previews === 5))) && {
+      blindRisk: true,
+    }),
     // Recovery in another profile still uses its original Survival search.
     ...(survival &&
       requested === 'Survival' &&

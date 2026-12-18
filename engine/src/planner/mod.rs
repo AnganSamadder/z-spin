@@ -7,6 +7,7 @@ use landings::Mode::{Drops, Exact, FullT};
 use line::Line;
 use scoring::Chain;
 
+mod blind;
 mod finesse;
 mod landings;
 mod line;
@@ -491,9 +492,26 @@ impl Position {
         let mut next = Vec::with_capacity(capacity);
         let mut depth = 0;
         let mut last_stand = None;
+        let early = if width == sprint::STRONG_WIDTH
+            && options.style == Style::Perfect
+            && options.forecast
+            && matches!(self.sprint_turn, Some(89..=91))
+        {
+            prepare::endgame::layer(self)
+        } else {
+            None
+        };
+        let price_digs = blind::eligible(self, options);
         'layers: for step in 0..horizon {
             next.clear();
-            let pool = if spread && matches!(step, 1 | 2) {
+            let layer_width = if early.is_some_and(|d| step + 1 < d) {
+                48
+            } else {
+                width
+            };
+            let pool = if layer_width > width {
+                layer_width
+            } else if spread && matches!(step, 1 | 2) {
                 capacity
             } else if spread && step + 1 == horizon {
                 width.div_ceil(2)
@@ -514,13 +532,20 @@ impl Position {
                 // usual width advances after ranking, even on interruption.
                 if width == sprint::STRONG_WIDTH && step + 1 < 6 {
                     // Only decisions 90–93 compare this many boards.
-                    112
+                    if matches!(self.sprint_turn, Some(89..=91)) {
+                        176
+                    } else if self.sprint_turn == Some(92) {
+                        240
+                    } else {
+                        112
+                    }
                 } else {
                     (width * 2).min(48)
                 }
             } else {
                 width
             };
+            let shortlist = blind::shortlist(pool, step, price_digs);
             let mut seen = [0; 256];
             for node in &beam {
                 if step > 0 && expired() {
@@ -531,7 +556,7 @@ impl Position {
                     node,
                     step,
                     options,
-                    pool,
+                    shortlist,
                     if step == 0 && (classic || options.exact_root) {
                         Expansion::Exact
                     } else {
@@ -576,6 +601,9 @@ impl Position {
                     node.chain.waiting += rows;
                 }
             }
+            if shortlist > pool {
+                blind::order(self, &mut next, pool, step + 1);
+            }
             std::mem::swap(&mut beam, &mut next);
             depth += 1;
             if (options.finish_dig && beam[0].gray == 0)
@@ -595,7 +623,7 @@ impl Position {
                     &mut stats,
                     &mut expired,
                 );
-                beam.truncate(width);
+                beam.truncate(layer_width);
                 // Match the three-layer provisional plan before stopping
                 // on a promising setup. Short queues keep their own limit.
                 if stats.interrupted || (depth >= 3 && beam[0].reward > 0) {
@@ -815,6 +843,16 @@ impl Position {
             if options.exact_dig() {
                 reserve /= 2;
             }
+            let sprint_setup = match (sprint, hold) {
+                (Some(turn @ 88..=91), Some(held))
+                    if options.style == Style::Perfect
+                        && options.width == sprint::STRONG_WIDTH
+                        && options.forecast =>
+                {
+                    Some(sprint::setup(turn, step, held, &self.queue[index..]))
+                }
+                _ => None,
+            };
             let upcoming = self.queue.get(index).copied().map(Piece::spawn);
             let near = |kind| {
                 hold == Some(kind)
@@ -1032,10 +1070,10 @@ impl Position {
                     // Before 90, targeting the next five-lock cycle
                     // would reward a clear five placements too early.
                     let left = match sprint {
-                        Some(t @ 87..=88) => sprint::MINIMUM - t - step - 1,
+                        Some(t @ 84..=88) => sprint::MINIMUM - t - step - 1,
                         _ => options.depth.min(self.queue.len()) - step,
                     };
-                    prepare::value(&field, left)
+                    prepare::value(&field, left) + sprint_setup.map_or(0, |s| s.price(&field))
                 } else if tempo && self.queue.len() == 1 {
                     // With no preview, favor a level surface. Score the board
                     // in Tempo units while retaining this lock's attack reward.

@@ -172,8 +172,9 @@ fn decode(
         if !material.is_multiple_of(4) {
             return None;
         }
-        // A five-lock cycle adds two rows. Strong can start two locks
-        // earlier when the public remainder has at most four pieces.
+        // Strong starts arranging the final field at 84 placements.
+        // Accept early setups only with a full hold and the expected
+        // public remainder at the start of this seven-piece bag.
         let turn = material / 4;
         let early = width as usize == sprint::STRONG_WIDTH
             && exact == 1
@@ -181,7 +182,10 @@ fn decode(
             && depth == 6
             && position.queue.len() == 6
             && position.hold.is_some()
-            && matches!((turn, position.bag.count_ones()), (87, 4) | (88, 3));
+            && matches!(
+                (turn, position.bag.count_ones()),
+                (84, 7) | (85, 6) | (86, 5) | (87, 4) | (88, 3)
+            );
         if early || turn + position.queue.len() + 5 >= sprint::MINIMUM {
             position.sprint_turn = Some(turn);
         }
@@ -477,4 +481,33 @@ fn early_sprint_setup_requires_the_strong_public_queue() {
     assert_eq!(turn(24, 1, 1, 1, 31, 6), None);
     assert_eq!(turn(24, 0, 1, 1, 15, 6), None);
     assert_eq!(turn(24, 1, 0, 1, 15, 6), None);
+}
+
+#[test]
+fn start_sprint_setup_only_at_the_public_bag_boundary() {
+    let decode_turn = |lines, row, bag, width, hold, visible, depth, forecast, exact| {
+        let mut rows = [0; BOARD_HEIGHT];
+        rows[BOARD_HEIGHT - 1] = row;
+        let queue = [1, 0, 2, 3, 4, 5];
+        let args = [
+            6, 4, 20, 0, hold, 1, 0, bag, 0, 0, 0, 0, 0, 8, width, depth, forecast, exact, 0, 0, 0,
+            lines,
+        ];
+        decode(&rows, &[0; BOARD_HEIGHT], &queue[..visible], &args)
+            .unwrap()
+            .0
+            .sprint_turn
+    };
+    for (lines, row, turn, bag) in [(33, 63, 84, 127), (34, 0, 85, 63), (34, 15, 86, 31)] {
+        assert_eq!(decode_turn(lines, row, bag, 24, 1, 6, 6, 1, 1), Some(turn));
+        assert_eq!(decode_turn(lines, row, bag >> 1, 24, 1, 6, 6, 1, 1), None);
+        assert_eq!(decode_turn(lines, row, bag, 12, 1, 6, 6, 1, 1), None);
+        assert_eq!(decode_turn(lines, row, bag, 80, 1, 6, 6, 1, 1), None);
+        assert_eq!(decode_turn(lines, row, bag, 24, -1, 6, 6, 1, 1), None);
+        assert_eq!(decode_turn(lines, row, bag, 24, 1, 5, 6, 1, 1), None);
+        assert_eq!(decode_turn(lines, row, bag, 24, 1, 6, 4, 1, 1), None);
+        assert_eq!(decode_turn(lines, row, bag, 24, 1, 6, 6, 0, 1), None);
+        assert_eq!(decode_turn(lines, row, bag, 24, 1, 6, 6, 1, 0), None);
+    }
+    assert_eq!(decode_turn(33, 3, 1, 24, 1, 6, 6, 1, 1), None);
 }

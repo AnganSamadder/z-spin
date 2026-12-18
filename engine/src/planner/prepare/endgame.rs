@@ -463,7 +463,7 @@ pub(super) fn rank(
         let total = row.iter().sum::<u16>();
         scores.push(row);
         totals.push(total);
-        if total == full {
+        if total == full || (pair && strong && all_replies(beam, &scores)) {
             break;
         }
     }
@@ -554,5 +554,55 @@ fn final_kind(gaps: u64) -> u8 {
         west
     } else {
         elsewhere
+    }
+}
+
+// After 92 placements and a full hold, one piece of the current bag
+// is known. The last two draws can arrive in 6 × 5 orders. For each
+// possible next reveal, mark replies covering all five final kinds.
+const ALL_SIX: u8 = 0b11_1111;
+fn complete_draws(hits: &[u16]) -> u8 {
+    debug_assert_eq!(hits.len(), 6);
+    hits.iter()
+        .fold(0, |mask, &n| (mask << 1) | u8::from(n == 5))
+}
+
+fn all_replies(beam: &[Node], scores: &[Vec<u16>]) -> bool {
+    let last = scores.len() - 1;
+    let mut covered = complete_draws(&scores[last]);
+    if covered == 0 {
+        return false;
+    }
+    let current = &beam[last].line;
+    for (node, row) in beam.iter().zip(&scores[..last]) {
+        if current.starts_like(&node.line) {
+            covered |= complete_draws(row);
+            if covered == ALL_SIX {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_is_chosen_after_one_reveal_only() {
+        // Each row counts how many of five final draws can still win
+        // after the first reveal. Two incomplete replies can cover it.
+        let left = [5, 5, 4, 5, 3, 5];
+        let right = [4, 2, 5, 5, 5, 5];
+        assert_ne!(complete_draws(&left), ALL_SIX);
+        assert_ne!(complete_draws(&right), ALL_SIX);
+        assert_eq!(complete_draws(&left) | complete_draws(&right), ALL_SIX);
+        // Even a different second reply can't be chosen after seeing
+        // the final draw, so never add partial counts together.
+        let broken = [5, 5, 3, 3, 5, 5];
+        assert_ne!(complete_draws(&left) | complete_draws(&broken), ALL_SIX);
+        assert_eq!(complete_draws(&[5; 6]), ALL_SIX);
+        assert_eq!(complete_draws(&[4; 6]), 0);
     }
 }

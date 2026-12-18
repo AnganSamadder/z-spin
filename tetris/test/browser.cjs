@@ -1352,3 +1352,63 @@ app('the roof lesson leads with the T and the five triples open and pause on the
     assert.match(await page.locator('#insight').textContent(),new RegExp(piece+'-spin triple'));
   }
 });
+
+app('Blind shows next-lock risk for each hint and respects the quiet interval', async page => {
+  await mode(page, 'blind', 42);
+  const show = async () => {
+    await page.keyboard.press('h');
+    await page.locator('#cycleHint').waitFor();
+    await page.locator('#debugModeBtn').click();
+    await page.locator('#analysisDialog #blindOutlook').waitFor();
+    assert.ok(await page.locator('#analysisDialog').evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+  };
+  await show();
+  const text = page.locator('#blindOutlook');
+  assert.match(await text.textContent(),/no wave/i);
+  const choices=page.locator('#hintLandings figure');
+  assert.ok((await choices.count())>=2);
+  const labels=choices.locator('.blind-odds');
+  assert.equal(await labels.count(),await choices.count());
+  for(const label of await labels.allTextContents()) assert.equal(label,'Loss risk 0%');
+  assert.equal(await choices.getByRole('button',{name:/loss risk 0%/i}).count(),await choices.count());
+  await choices.nth(1).getByRole('button').tap();
+  await page.locator('#analysisDialog').waitFor({state:'hidden'});
+  await atLocks(page,0);
+  for(let i=1;i<=4;i++) {
+    await page.locator('#step').tap();
+    await atLocks(page,i);
+  }
+  await show();
+  assert.match(await text.textContent(),/1 in 11/);
+  await page.keyboard.press('Escape');
+  await page.locator('#analysisDialog').waitFor({state:'hidden'});
+  await atLocks(page,4);
+},{viewport:{width:320,height:640},hasTouch:true,isMobile:true});
+
+app('Blind risk explains a tall landing and stays out of announced modes',async page=>{
+  await mode(page,'blind',18);
+  for(let i=1;i<=8;i++){
+    await page.keyboard.press('ArrowUp');
+    await atLocks(page,i);
+  }
+  const openHint=async()=>{
+    await page.keyboard.press('h');
+    await page.locator('#cycleHint').waitFor();
+    await page.locator('#debugModeBtn').click();
+    await page.locator('#hintLandings').waitFor();
+  };
+  await openHint();
+  const summary=page.locator('#blindOutlook');
+  assert.match(await summary.textContent(),/1 in 7/);
+  const buttons=page.locator('#hintLandings button');
+  const first=buttons.first();
+  assert.match(await first.getAttribute('aria-label'), /loss risk 2%.*1 of 49/i);
+  await first.press('Enter');
+  await page.locator('#analysisDialog').waitFor({state:'hidden'});
+  await atLocks(page,8);
+  await mode(page,'burst',18);
+  await openHint();
+  assert.equal(await summary.count(),0);
+  assert.equal(await page.locator('.blind-odds').count(),0);
+  assert.doesNotMatch(await first.getAttribute('aria-label'), /loss risk/i);
+},{viewport:{width:1140,height:890}});

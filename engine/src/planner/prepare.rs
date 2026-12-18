@@ -435,6 +435,11 @@ pub(super) fn rank(
     stats: &mut Stats,
     mut expired: impl FnMut() -> bool,
 ) {
+    // The finishing draw orders become tractable after lock 87.
+    // Earlier turns only shape the stack for those later decisions.
+    if p.sprint_turn.is_some_and(|t| t < 87) {
+        return;
+    }
     if let Some(layer) = endgame::layer(p) {
         if depth == layer {
             endgame::rank(p, beam, depth, strong, stats, expired);

@@ -256,3 +256,68 @@ impl Finish<'_> {
         }
     }
 }
+
+// At 88–91 pieces down, a T or a J/L can still cover a short ledge
+// after the next reveal. Count the held piece along with visible draws.
+#[derive(Clone, Copy)]
+pub(super) struct Setup {
+    remaining: usize,
+    reserve: i32,
+}
+
+impl Setup {
+    pub(super) fn price(self, field: &Board) -> i32 {
+        let occupied = &field.rows[SKY..];
+        let height = occupied.len() - occupied.iter().take_while(|&&r| r == 0).count();
+        let cells: usize = occupied[occupied.len() - height..]
+            .iter()
+            .map(|row| row.count_ones() as usize)
+            .sum();
+        let lines = (4 * self.remaining + cells) / 10;
+        if height > lines {
+            // The final rows cannot fit. Leave their relative scores alone.
+            return 0;
+        }
+        // A low, sparse field can require building several complete rows
+        // before it offers a useful contour for the final six pieces.
+        self.reserve + 10 * (lines - height).saturating_sub(1) as i32
+    }
+}
+
+pub(super) fn setup(turn: usize, step: usize, hold: Kind, next: &[Kind]) -> Setup {
+    let elbow = |k: Kind| matches!(k, Kind::J | Kind::L);
+    let has_t = hold == Kind::T || next.contains(&Kind::T);
+    let has_elbow = elbow(hold) || next.iter().copied().any(elbow);
+    Setup {
+        remaining: MINIMUM - turn - step - 1,
+        reserve: 12 * i32::from(!has_t) + 8 * i32::from(!has_elbow)
+            - 6 * i32::from(hold == Kind::T || elbow(hold)),
+    }
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+    #[test]
+    fn a_known_square_and_a_corner_have_different_uses() {
+        let b = Board::new();
+        // Five placements left after this lock. No hidden choices enter
+        // these prices, including after a hold at the last known placement.
+        assert_eq!(setup(90, 4, Kind::O, &[]).price(&b), 30);
+        assert_eq!(setup(90, 4, Kind::O, &[Kind::T, Kind::L]).price(&b), 10);
+        assert_eq!(setup(90, 4, Kind::T, &[Kind::J]).price(&b), 4);
+        assert_eq!(setup(90, 4, Kind::J, &[Kind::T]).price(&b), 4);
+        assert_eq!(setup(90, 4, Kind::L, &[Kind::T]).price(&b), 4);
+        assert_eq!(setup(90, 4, Kind::S, &[Kind::T]).price(&b), 18);
+    }
+    #[test]
+    fn price_leaves_an_overheight_finish_to_the_existing_checks() {
+        let mut b = Board::new();
+        b.rows[BOARD_HEIGHT - 3..].fill(1);
+        b.rows[BOARD_HEIGHT - 1] = 3;
+        assert_eq!(setup(91, 4, Kind::O, &[]).price(&b), 0);
+        b.rows[BOARD_HEIGHT - 3] = 0;
+        b.rows[BOARD_HEIGHT - 2] = 3;
+        assert_eq!(setup(91, 4, Kind::O, &[]).price(&b), 20);
+    }
+}

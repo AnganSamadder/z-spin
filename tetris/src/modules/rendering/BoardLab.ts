@@ -14,8 +14,9 @@ interface Drawing {
   garbage: number;
 }
 
-function editor(change: () => void) {
+function editor(host: HTMLDialogElement, change: () => void) {
   const grid = element('labGrid');
+  const heading = host.querySelector('.lab-heading');
   const history: Drawing[] = [];
   let field: Drawing;
   let cursor = 190;
@@ -54,7 +55,17 @@ function editor(change: () => void) {
                   : null;
     if (next !== null) {
       e.preventDefault();
-      cells[next]?.focus();
+      const target = cells[next];
+      if (!target) return;
+      // Native focus scrolling can lag a keypress behind in WebKit.
+      // Move only the dialog and leave pointer strokes undisturbed.
+      target.focus({ preventScroll: true });
+      const cell = target.getBoundingClientRect();
+      const top = host.getBoundingClientRect().top + host.clientTop;
+      const start = Math.max(top, heading?.getBoundingClientRect().bottom ?? top);
+      const end = top + host.clientHeight;
+      if (cell.top < start) host.scrollTop -= Math.ceil(start - cell.top);
+      else if (cell.bottom > end) host.scrollTop += Math.ceil(cell.bottom - end);
     }
   };
 
@@ -190,7 +201,7 @@ export function boardLab(current: Match, settings: Preferences, begin: (m: Match
     source.value = 'custom';
     error('');
   };
-  const drawing = editor(changed);
+  const drawing = editor(host, changed);
   const switchPane = (pane: 'draw' | 'setup') => {
     host.dataset.pane = pane;
     button('labDraw').setAttribute('aria-pressed', String(pane === 'draw'));

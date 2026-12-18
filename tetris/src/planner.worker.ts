@@ -14,6 +14,36 @@ function reply(message: Reply): void {
   self.postMessage(message);
 }
 
+function initialSearch({ input, profile, search }: Job): Job['search'] {
+  if (
+    profile === 'Sprint' &&
+    search.width === 24 &&
+    search.depth === 6 &&
+    input.queue.length === 6 &&
+    input.held >= 0
+  ) {
+    // In a 40-line race every four cells are one lock. Once all remaining
+    // pieces are visible, give the first response a chance to prove 100.
+    let cells = input.lines * 10;
+    for (let row of input.rows) {
+      while (row) {
+        row &= row - 1;
+        cells++;
+      }
+    }
+    if (cells >= 94 * 4 && cells < 100 * 4) return { ...FAST, depth: 6, exact: true };
+  }
+  if (profile === 'Survival') {
+    // Max can take longer than a turn. Search the visible queue with a
+    // narrower beam, keeping the public draw samples for short queues.
+    if (search.width >= 80 && search.shortForecast && input.queue.length <= 2)
+      return { ...search, width: 24 };
+    if (search.width >= 112 && input.queue.length > 2)
+      return { width: 24, depth: 6, exact: true, forecast: true, priceTucks: search.priceTucks };
+  }
+  return profile === 'Spin' || profile === 'Twist' ? { ...FAST, exact: true } : FAST;
+}
+
 self.onmessage = async (event: MessageEvent<Job | Batch>) => {
   const { id, search } = event.data;
   try {
@@ -39,23 +69,7 @@ self.onmessage = async (event: MessageEvent<Job | Batch>) => {
       return;
     }
     if (search.depth > 1) {
-      // On the widest Max searches, the first proof often has to play
-      // under CPU pressure. Give it the visible queue and a narrower beam.
-      const wide = profile === 'Survival' && search.width >= 112 && input.queue.length > 2;
-      // With zero or one preview, truncating to the visible queue would
-      // throw away almost the entire search. Keep the public draw samples.
-      const short =
-        profile === 'Survival' &&
-        search.width >= 80 &&
-        search.shortForecast &&
-        input.queue.length <= 2;
-      const fast = short
-        ? { ...search, width: 24 }
-        : wide
-          ? { width: 24, depth: 6, exact: true, forecast: true, priceTucks: search.priceTucks }
-          : profile === 'Spin' || profile === 'Twist'
-            ? { ...FAST, exact: true }
-            : FAST;
+      const fast = initialSearch(event.data);
       reply({
         id,
         done: false,
