@@ -1,0 +1,5 @@
+# How wide should Blind search with the clock?
+
+Fixed at 23:51 UTC on 13 December. The [timing experiment](../README.md) supports counting public moves since the previous rise at three and four previews. Now test the other change in isolation. Spend some of the saved time from the shorter queue on 64 boards per layer instead of 24 once the field reaches ten rows or there are five garbage rows. Blind has no advance warning. All other budgets and costs stay fixed.
+
+Use the same [512 fresh starts](span94.json) for both players and both amounts of information. Compare Strong Survival through 4,000 pieces, with the production WebAssembly and full host verification, reuse on and no deadline. Consider the two queue lengths separately. Bootstrap 16,000 whole seed pairs with 97.5% intervals. Accept only a positive lower endpoint on mean extra pieces, no loss on the mean for the shortest quarter, at most twice the average placements evaluated per decision, and no faults, substitutions, interruptions or wrong seeds. Report the largest losses as well as improvements. Check delivery through the browser worker before release.

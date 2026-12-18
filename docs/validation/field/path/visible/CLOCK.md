@@ -1,0 +1,9 @@
+# How many complete answers reach a running game?
+
+I fixed these details at 19:47 UTC on 14 December after development and before looking at either set of results on new deals. They specify how to count a complete answer for [the last check](PLAN.md#before-changing-the-game). Only a successful setting reaches this stage. Use the same approach as the [previous check](../width/live/PLAN.md).
+
+Play the proposed and earlier builds in headless Chromium, one game at a time. Use 30 pieces a second, the Survival player, five visible pieces and the real game’s clock. Compare Strong in ordinary Survival starting on seeds 2570501 to 2570508 if it passes. If Max Torrent qualifies use 2570601 to 2570608. Stop at a loss or after 180 locks. Alternate which player goes first and the order of the regular clock and fourfold processor slowdown. Keep startup. Save the recording for every game.
+
+Count a placement as complete if it uses the full worker reply and its search was not interrupted. A provisional reply runs a separate search with no deadline. Thus the two exclusions are disjoint. Divide by all played pieces within that build, schedule and mode. Count late plans as another measure. For instance, a full reply can arrive past its target and still be the one used at lock. Independently solve the recorded boards on the same build without a timer. Count agreements on cells, hold and spin as well as exact matches on every command. A provisional answer can be identical to the final answer.
+
+Reject the candidate in that mode for an invalid recording, a stale command, a substituted target or a fall of more than two percentage points in the share of complete replies under either schedule. Give the timing and agreement numbers even if it fails. A clean test of these short games cannot rule out staleness or a slow reply on a different device or deal.

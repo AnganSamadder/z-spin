@@ -1,0 +1,11 @@
+# Can one change save Max?
+
+At 12:45 UTC on 14 December the full Max test in [MAX.md](MAX.md) had not started. The trace on position 55 showed that charging a twelfth of the earlier board costs while keeping the old valuation of holds, tucks and fields got the same escape as the full newer evaluation. I originally mistook the path switch for a single intervention. It also controlled the hold and tuck prices. Here I isolate just the earlier costs.
+
+## A separate test
+
+Use v109race, Blind, Survival, five previews, fixed work, no timer, default cache, 80-wide search, level Max. Compare original Max, the single change, and the full cost change on new paired deals 2580001–2580384 up to 2,400 placements, separate from the 2560001 series. The full change is Strong with width overridden to 80, with the option comparison described in the earlier plan. Keep the original tests and report regardless of outcome. Require exact inputs for the route, no fallback target or interruption, and one verified lock per decision. A terminal loss counts.
+
+For this check I want to know if the single change outlasts the original Max under those conditions. Compute 10,000 bootstrap draws of whole seeds. Use the 2.5% and 97.5% points for the mean of capped lifetimes, also reporting the mean of each policy’s shortest quarter, ceiling counts, individual wins and losses and the largest declines. Record CPU per lock and fresh work per lock. Require the confidence interval on the mean change to lie above zero, no observed loss in the bottom quarter and no increase over ten percent in either CPU or fresh work. Show the same contrasts against the full change.
+
+If the full change qualified on its own test and also improves the mean here, keep it over a tied path-only change. Prefer path-only if it passes the conditions above and either the full change failed its test or the independent comparison favors path-only with a lower 95% endpoint above zero. If the full change won its earlier test but loses on these new deals, keep the original unless path-only qualifies. This avoids choosing by the single replay at 55. Recheck the final version against fixed decisions and live timing before adoption. No parameter tuning on either test.

@@ -1,0 +1,7 @@
+# Does the wider search arrive in time?
+
+Fixed 14 December 2026, 00:25 UTC. The fixed-work rule selects three and four previews in Torrent, and three in Blind. Compare the actual browser worker with v97check on those cases. The only behavioral change in v99span is widening Strong's normal 24 boards to 64 under pressure. Use the packaged Chromium test runner, one tab at a time, no hardware acceleration assumptions. A game that ends before the limit still counts. Use the replay verifier to check every input against the requesting position, including cold starts and late replies.
+
+Use 12 fresh seeds per mode and preview count (2310001–2310012), 180 pieces at 30 per second, default speed and a 4× Chromium slowdown. Alternate the build that goes first. Report all differences in final route and occupancy versus the same build with no deadline, worker fallbacks, late responses, lock rate and spacing. Any invalid recording blocks release. Investigate a drop of three percentage points in normal-speed route agreement or six at 4× in any panel. Investigate throughput below 28 per second when the old build sustained that rate. Take a different approach if the worker cannot deliver.
+
+This measures timing on a busy desktop machine. The CPU slowdown omits the display, memory pressure, real scheduling and touch behavior of a physical phone. Recordings and summaries are retained after each completed game. Interrupted games restart on the same settings with their first attempt preserved separately.

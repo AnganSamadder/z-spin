@@ -1,0 +1,9 @@
+# Did the first different move help?
+
+I recorded this plan on 14 December at 17:30 UTC after seeing the [5,000-piece comparison](../comparison.json). I know the seeds, the differences in lifetime and the two chosen moves. This experiment is explanatory. It cannot pick a policy for release.
+
+Return to all 251 boards where the players first chose different inputs. Check that the full public state agrees before branching. For each use every next wave time compatible with the elapsed time and every size, one through seven, with equal weight. Supply a fresh shuffle of the unseen remainder of the bag, future bags, gap positions and later waves for each case. Do not alter the visible queue. Keep each continuation identical across the two opening choices, including the pieces consumed through Hold. After the first placement both players use the shipping Strong player and a fresh planner cache with five previews. Verify the public observation and each resulting placement in a second implementation.
+
+Compare survival through that wave, five turns beyond it and after 40 placements from the fork. Include the first move in that count. Report capped length, score differences for the three milestones, both directions of change and how often the boards reconverge. Average the branches within a board first. Pair bootstrap whole boards. No stopping on a result. Record actual outcomes too, with the same player on both continuations to isolate the first move.
+
+For four selected examples give the fuller picture. Use the largest and second largest losses (2301236, 2301107), largest and second largest gains (2301144, 2301180). Try eight fresh draws for each size and arrival pair for these boards. Keep these additional samples separate from the equal-weight estimate. A branch is a conditional game based on plausible hidden pieces and pressure. It need not be the history any particular game seed would have dealt.

@@ -1,0 +1,9 @@
+# Can a different first move survive a wave the search gave up on?
+
+The large tests of ordinary Survival compare averages. A different question came up after the first 768 pairs. Is there a turn when the player is about to lose, the queue and wave are public, and we can prove it could get through? An exact solution there would be worth keeping even if such positions are rare. I wrote the screen at 20:11 UTC on 14 December before checking these positions.
+
+Collect games using the unchanged v121sprint player. The pilot deals come from Climb, Torrent and Survival, with Quick and a full five previews. Stop on loss or after 280 placements. Keep a record of every first choice. Look at turns where a rise is due after one, two or three pieces. Require a known spawn after the rise even if Hold is empty and gets used. A completed line to that depth means the search found a legal continuation. When it stops earlier, check whether it discarded a saving move. Also check the provisional three-step search used when the full answer has not reached the board.
+
+Call a first move lost if *no* legal follow-up on the public pieces lets the player place every piece through the wave and spawn the next. Test all four rotations, Hold, slides and tucks. The hole columns do not matter for an immediate spawn. Never continue a proof past the wave. Check the losing move separately from the rest. Collect real examples before attempting a change. Keep moves that survive. Distinguish an exercise with a contrived warning from a mistake in a real game.
+
+A pilot miss is evidence about one position. A change must solve those positions through the game and be verified on separate games. Compare the entire old answer outside any new guard. Include difficult cases where the answer really is a loss. Treat the ability to stay alive for one wave and the ability to keep playing as different claims.

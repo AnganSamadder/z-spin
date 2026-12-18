@@ -1,0 +1,17 @@
+# Quick with two, three or four previews
+
+Written on 15 December 2026 at 04:17 UTC, ahead of the first game. With the full queue, prices for access to sideways openings and the piece in reserve made a difference. With zero to two previews, forecasting one public draw helped. Can either change help with a partly visible queue? The player in v131quick still plays like v129lesson on these settings. Leave the six-piece search, other qualities, zero and one preview, rescue profiles and other game modes alone.
+
+## Conditions
+
+Use the same width of twelve and maximum depth of five throughout. Work to a fixed budget without a deadline. No other knowledge, change in movement, attack or analysis. Try every combination of two choices, the current prices or access prices (wire policy 18), and reasoning about one possible draw on or off. At two previews the current setting uses the extra draw. Keep the public forecast at two, so the only alternative there is adding the access prices. At three and four the current setting uses neither. All use the same opening pieces. Never send the player a future piece it cannot see.
+
+## Screen and confirm on separate deals
+
+Play Burst, Blind, Flood and Torrent on each main deal. Each mode sees identical seeds for all candidates at that preview count. Rotate order across seeds. Use three workers with a single-threaded planner per worker and a fresh cache per game. Test the harness first on seeds 2860001–4 with 96 placements. Then screen on 64 new deals 2861001–64 with a 750-piece cap. Rank by mean locks, then lower CPU. Require a higher mean and a higher mean in the shortest quarter on average. Require at least 95% of the original mean in every mode and at most 1.55 times the original mean CPU per move. Advance one version at most per preview count.
+
+For every advance reserve 512 fresh deals per count on 2862001–512 and the same four modes. Add 128 secondary deals on 2863001–128 each for Pulse, Surge and Climb. All use the 750-piece cap. Resample primary deals with replacement 24,000 times, using all four schedules on each draw. Keep the central 98⅓% interval for each comparison, allowing for three tests. Recalculate the shortest quarter within each mode in each draw. Preserve evidence of individual losses.
+
+Accept a change only at the preview count it earned. Require an average improvement of 5% or more, lower bound above zero, better shortest quarter, and no individual mode down by more than 2%, including secondary checks. Allow up to 55% extra CPU per move, bounded by a mean under 0.4 ms. The extra time budget allows a single forecast and remains well inside the 30 pieces per second clock. Require no interruptions, dropped first choices or discrepancies with the independent grid. Check all ordered inputs, results, commands and digests against a new build with the shipping preset.
+
+Run both offline builds in Chromium. On each qualifying preview count, take four fresh deals 2864001–4 across the four main modes with a 120-piece cap at 30 pieces/s. Run once normally and once at fourfold CPU slowdown. Require valid replays, a median of at least 29 pieces/s in each condition, and no decrease over one percentage point in the share of decisions completed in time. Report all exclusions, failures and reruns. The timing samples check whether the preset runs at speed on this machine. They do not establish that the quality estimate applies at a deadline.
