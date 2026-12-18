@@ -1,1161 +1,726 @@
-use crate::board::{Board};
-use crate::pieces::{PieceType, Piece, Placement};
+use crate::board::{Board, BOARD_HEIGHT, VISIBLE_HEIGHT};
 use crate::console_log;
-use crate::evaluation::{Strategy, EvaluationWeights};
-use std::collections::{HashSet, VecDeque};
+use crate::evaluation::{EvaluationWeights, Strategy};
+use crate::pieces::{Piece, PieceType, Placement};
+use std::collections::{hash_map::Entry, HashMap, HashSet, VecDeque};
+
+const FIRST_VISIBLE_ROW: i32 = (BOARD_HEIGHT - VISIBLE_HEIGHT) as i32;
 
 #[derive(Clone, Debug, Default)]
 pub struct SearchResult {
     pub best_move: String,
+    /// Verified pre-clear lock. No target means no playable route.
+    pub target: Option<Piece>,
+    pub used_hold: bool,
+    /// Classic evaluation, including the hold cost, in heuristic units.
+    pub score: f64,
+    pub cleared_lines: usize,
+    /// Only known losses are reported. Empty hold consumes the one preview.
+    pub loss: Option<SearchLoss>,
+}
+
+// Sort after surviving plays, preferring a completed lock to an earlier loss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SearchLoss {
+    BlockedNextSpawn,
+    HiddenLock,
 }
 
 #[derive(Clone, Debug)]
 pub struct PlacementEvaluation {
     pub score: f64,
     pub landed_y: i32,
+    pub cleared_lines: usize,
+    pub loss: Option<SearchLoss>,
 }
 
+struct Candidate {
+    start: Piece,
+    target: Piece,
+    used_hold: bool,
+    eval: PlacementEvaluation,
+}
+
+// Physics spawns a queued piece with its lowest block in the first visible
+// row. A filled-slot swap puts the anchor one row above it for every piece.
+fn spawn(kind: PieceType, from_hold: bool) -> Piece {
+    if from_hold {
+        Piece::held(kind)
+    } else {
+        Piece::spawn(kind)
+    }
+}
+
+fn valid_start(board: &Board, start: &Piece) -> bool {
+    (-1..BOARD_HEIGHT as i32).contains(&start.y) && board.can_place_piece(start)
+}
+
+#[derive(Default)]
 pub struct SearchEngine {}
 
 impl SearchEngine {
     pub fn new() -> Self {
-        Self {}
+        Self::default()
     }
 
-    pub fn search(&mut self, board: &Board, current_piece: PieceType, current_x: i32, current_y: i32, current_rotation: usize, _next_piece: Option<PieceType>, held_piece: Option<PieceType>, can_hold: bool, strategy: Strategy, arr: u32, das: u32, debug: bool) -> SearchResult {
+    #[allow(clippy::too_many_arguments)]
+    pub fn search(
+        &mut self,
+        board: &Board,
+        current_piece: PieceType,
+        current_x: i32,
+        current_y: i32,
+        current_rotation: usize,
+        next_piece: Option<PieceType>,
+        held_piece: Option<PieceType>,
+        can_hold: bool,
+        strategy: Strategy,
+        _arr: u32,
+        _das: u32,
+        debug: bool,
+    ) -> SearchResult {
+        let active =
+            Piece::new(current_piece, current_x, current_y).with_rotation(current_rotation);
+        if !valid_start(board, &active) {
+            if debug {
+                console_log!("Invalid active pose: {:?}", active);
+            }
+            return SearchResult::default();
+        }
+
         let mut weights = EvaluationWeights::new(strategy);
-        // Simple 7-bag heuristic: if I is not among current/next/held, discourage deepening the right well
-        let i_is_nearby = current_piece == PieceType::I
-            || _next_piece == Some(PieceType::I)
-            || held_piece == Some(PieceType::I);
-        if i_is_nearby {
-            // No extra penalty if an I is imminent
+        if current_piece == PieceType::I
+            || next_piece == Some(PieceType::I)
+            || held_piece == Some(PieceType::I)
+        {
             weights.well_depth_without_i_penalty = 0.0;
         }
-        let (seq_curr, _placement_curr, score_curr) = self.find_best_move_for_strategy(board, current_piece, current_x, current_y, current_rotation, &weights, arr, das, debug);
 
-        // Consider hold option if available
-        let mut final_sequence = seq_curr.clone();
+        let holes_before = board.get_evaluation_metrics().2;
+        let mut candidates = Vec::new();
+        let mut consider = |start: Piece, next: Option<Piece>, used_hold: bool| {
+            let placements = self.generate_all_placements(
+                board,
+                start.piece_type,
+                start.x,
+                start.y,
+                start.rotation,
+                debug,
+            );
+            for placement in placements {
+                let target = Piece::new(start.piece_type, placement.x, placement.y)
+                    .with_rotation(placement.rotation);
+                if let Some(mut eval) =
+                    evaluate_placement(board, target, next, &weights, holes_before)
+                {
+                    if used_hold {
+                        eval.score -= 0.5;
+                    }
+                    candidates.push(Candidate {
+                        start,
+                        target,
+                        used_hold,
+                        eval,
+                    });
+                }
+            }
+        };
 
+        let next = next_piece.map(|kind| spawn(kind, false));
+        consider(active, next, false);
         if can_hold {
-            if let Some(hold_type) = held_piece {
-                // Start from spawn state of held piece
-                let spawn = Piece::spawn(hold_type);
-                let (seq_hold, _placement_hold, mut score_hold) = self.find_best_move_for_strategy(board, hold_type, spawn.x, spawn.y, spawn.rotation, &weights, arr, das, debug);
-                // Apply small penalty for using hold to break ties against switching
-                score_hold -= 0.5;
-                if score_hold > score_curr {
-                    final_sequence = if seq_hold.is_empty() { "hold".to_string() } else { format!("hold,{}", seq_hold) };
-                }
-            } else {
-                // No held piece yet: holding swaps current into hold and spawns next
-                // Use _next_piece if provided
-                if let Some(next_type) = _next_piece {
-                    let spawn = Piece::spawn(next_type);
-                    let (seq_hold, _placement_hold, mut score_hold) = self.find_best_move_for_strategy(board, next_type, spawn.x, spawn.y, spawn.rotation, &weights, arr, das, debug);
-                    score_hold -= 0.5;
-                    if score_hold > score_curr {
-                        final_sequence = if seq_hold.is_empty() { "hold".to_string() } else { format!("hold,{}", seq_hold) };
-                    }
-                }
+            if let Some(held) = held_piece {
+                consider(spawn(held, true), next, true);
+            } else if let Some(draw) = next {
+                // Empty hold consumes the only known preview.
+                consider(draw, None, true);
             }
         }
 
-        SearchResult { best_move: final_sequence }
-    }
-
-    fn find_best_move_for_strategy(&self, board: &Board, current_piece: PieceType, current_x: i32, current_y: i32, current_rotation: usize, weights: &EvaluationWeights, arr: u32, das: u32, debug: bool) -> (String, Placement, f64) {
-        if debug {
-            console_log!("🚀🚀🚀 === TETRIS AI ANALYSIS START === 🚀🚀🚀");
-            console_log!("🧩 Analyzing piece: {:?} at position ({}, {}) rotation {}", current_piece, current_x, current_y, current_rotation);
-            console_log!("⚙️ Movement config: ARR={}, DAS={}", arr, das);
-            board.display_board("📋 ORIGINAL BOARD STATE", None);
-            
-            // 🎯 VISUAL DEBUG: Show current piece position on the board
-            let mut start_visual_board = board.clone();
-            let current_piece_obj = Piece::new(current_piece, current_x, current_y).with_rotation(current_rotation);
-            if let Some(mask) = current_piece_obj.get_mask() {
-                for (i, &row_mask) in mask.iter().enumerate() {
-                    if row_mask == 0 { continue; }
-                    let board_y = current_y + i as i32;
-                    if board_y >= 0 && board_y < start_visual_board.rows.len() as i32 {
-                        for bit_pos in 0..10 {
-                            if (row_mask & (1 << bit_pos)) != 0 {
-                                // Mark current piece position with special symbol
-                                start_visual_board.rows[board_y as usize] |= 1 << bit_pos;
-                            }
-                        }
-                    }
-                }
-            }
-            start_visual_board.display_board("📍 CURRENT PIECE POSITION (marked with █)", None);
-        }
-
-        // Validate current piece position
-        let current_piece_obj = Piece::new(current_piece, current_x, current_y).with_rotation(current_rotation);
-        if !board.can_place_piece(&current_piece_obj) {
-            console_log!("❌ CRITICAL ERROR: Current piece position ({}, {}) rotation {} is INVALID!", current_x, current_y, current_rotation);
-            console_log!("🔄 This suggests the JavaScript interface is providing incorrect position data");
-            // Continue anyway to see what happens
-        } else if debug {
-            console_log!("✅ Current piece position validation: PASSED");
-        }
-
-        let all_placements = self.generate_all_placements(board, current_piece, current_x, current_y, current_rotation, debug);
-
-        if debug {
-            console_log!("📊 Placement generation completed: {} total reachable placements found", all_placements.len());
-            if all_placements.is_empty() {
-                console_log!("🚨 WARNING: No placements found! This indicates a serious pathfinding issue.");
-            }
-        }
-
-        let mut all_evaluations: Vec<(Placement, PlacementEvaluation)> = all_placements
-            .into_iter()
-            .filter_map(|placement| {
-                self.evaluate_placement(board, current_piece, &placement, weights)
-                    .map(|eval| (placement, eval))
-            })
-            .collect();
-
-        // Primary sort by score (desc), tie-break by landed_y (desc → lower on the board preferred)
-        all_evaluations.sort_by(|a, b| {
-            match b.1.score.partial_cmp(&a.1.score).unwrap_or(std::cmp::Ordering::Equal) {
-                std::cmp::Ordering::Equal => b.1.landed_y.cmp(&a.1.landed_y),
-                other => other,
-            }
+        candidates.sort_by(|a, b| {
+            a.eval
+                .loss
+                .cmp(&b.eval.loss)
+                .then_with(|| b.eval.score.total_cmp(&a.eval.score))
+                .then_with(|| a.used_hold.cmp(&b.used_hold))
+                .then_with(|| b.eval.landed_y.cmp(&a.eval.landed_y))
         });
 
-        if all_evaluations.is_empty() {
-            console_log!("🚨 EMERGENCY: No valid placements after evaluation! Returning hard_drop fallback.");
-            return ("hard_drop".to_string(), Placement::default(), f64::NEG_INFINITY);
-        }
-
-        let (best_placement, best_eval) = &all_evaluations[0];
-
-        if debug {
-            console_log!("🏆 WINNER: x={}, y={}, rot={} → SCORE={:.1}", best_placement.x, best_placement.y, best_placement.rotation, all_evaluations[0].1.score);
-            console_log!("🎯 Target placement details: From current ({}, {}) rot {} → target ({}, {}) rot {}", 
-                         current_x, current_y, current_rotation,
-                         best_placement.x, best_placement.y, best_placement.rotation);
-
-            // Visualize the landed (gravity-resolved) final board result
-            let mut final_board = board.clone();
-            let mut final_piece = Piece::new(current_piece, best_placement.x, best_placement.y).with_rotation(best_placement.rotation);
-            while final_board.can_place_piece(&final_piece.moved(0, 1)) {
-                final_piece = final_piece.moved(0, 1);
-            }
-            final_board.lock_piece(&final_piece);
-            final_board.clear_lines();
-            final_board.display_board("🎯 FINAL BOARD RESULT", Some(board));
-            
-            // 🎯 VISUAL DEBUG: Show target placement (landed) on clean board
-            let mut target_visual_board = board.clone();
-            let mut target_piece_obj = Piece::new(current_piece, best_placement.x, best_placement.y).with_rotation(best_placement.rotation);
-            while target_visual_board.can_place_piece(&target_piece_obj.moved(0, 1)) {
-                target_piece_obj = target_piece_obj.moved(0, 1);
-            }
-            if let Some(mask) = target_piece_obj.get_mask() {
-                for (i, &row_mask) in mask.iter().enumerate() {
-                    if row_mask == 0 { continue; }
-                    let board_y = target_piece_obj.y + i as i32;
-                    if board_y >= 0 && board_y < target_visual_board.rows.len() as i32 {
-                        for bit_pos in 0..10 {
-                            if (row_mask & (1 << bit_pos)) != 0 {
-                                target_visual_board.rows[board_y as usize] |= 1 << bit_pos;
-                            }
-                        }
-                    }
+        for Candidate {
+            start,
+            target,
+            used_hold,
+            eval,
+        } in candidates
+        {
+            let Some(mut inputs) = verified_route(board, start, target) else {
+                if debug {
+                    console_log!("No verified route to {:?}", target);
                 }
-            }
-            target_visual_board.display_board("🎯 TARGET PLACEMENT (where AI wants to place)", None);
-
-            // 🔍 EVALUATION BREAKDOWN for top candidates (terms and weighted sum)
-            let explain = |placement: &Placement| {
-                let mut piece = Piece::new(current_piece, placement.x, placement.y).with_rotation(placement.rotation);
-                let mut board_after = board.clone();
-                while board_after.can_place_piece(&piece.moved(0, 1)) { piece = piece.moved(0, 1); }
-                board_after.lock_piece(&piece);
-                let cleared = board_after.clear_lines();
-                let (agg_h, max_h, holes, bump) = board_after.get_evaluation_metrics();
-                // Right well diagnostics
-                let heights = board_after.get_heights();
-                let right_col = crate::board::BOARD_WIDTH - 1;
-                let right_h = heights[right_col] as f64;
-                let mut right_fill_rows = 0.0;
-                let mut tetris_ready_rows = 0.0;
-                let start_row = crate::board::BOARD_HEIGHT - crate::board::VISIBLE_HEIGHT;
-                for y in start_row..crate::board::BOARD_HEIGHT {
-                    let left_full = (0..right_col).all(|x| board_after.get_cell(x, y));
-                    let right_full = board_after.get_cell(right_col, y);
-                    if right_full { right_fill_rows += 1.0; }
-                    if left_full && !right_full { tetris_ready_rows += 1.0; }
-                }
-                let w = weights;
-                let s = agg_h * w.aggregate_height
-                      + max_h * w.max_height
-                      + holes * w.holes
-                      + bump * w.bumpiness
-                      + (cleared.cleared_lines as f64) * w.completed_lines
-                      - w.right_well_height_penalty * right_h
-                      - w.right_well_fill_penalty * right_fill_rows
-                      + w.tetris_ready_bonus * tetris_ready_rows
-                      + w.bumpiness_well_relief * (heights[right_col - 1] as f64 - heights[right_col] as f64).abs()
-                      - w.well_depth_without_i_penalty * right_h
-                      + if cleared.cleared_lines == 4 { w.tetris_clear_bonus } else { -(cleared.cleared_lines as f64) * w.non_tetris_clear_penalty_per_line };
-                // New holes diagnostic
-                let (_a0,_m0, holes_before, _b0) = board.get_evaluation_metrics();
-                let new_holes = (holes - holes_before).max(0.0);
-                (agg_h, max_h, holes, bump, cleared.cleared_lines as f64, right_h, right_fill_rows, tetris_ready_rows, new_holes, s)
+                continue;
             };
-
-            // Log top 2 choices if available
-            let top_count = if all_evaluations.len() > 1 { 2 } else { 1 };
-            for i in 0..top_count {
-                let (p, _ev) = &all_evaluations[i];
-                let (agg_h, max_h, holes, bump, lines, right_h, right_fill_rows, t_ready, new_holes, s) = explain(p);
+            if used_hold {
+                inputs.insert(0, "hold");
+            }
+            let best_move = inputs.join(",");
+            if debug {
                 console_log!(
-                    "📊 EVAL CHOICE #{}: x={}, y={}, rot={} | aggH={:.1}, maxH={:.1}, bump={:.1}, holes={:.1}, newHoles={:.1}, lines_cleared={:.0} | rightH={:.1}, rightFillRows={:.0}, tReadyRows={:.0} | weights: (ah={:.2}, mh={:.2}, bp={:.2}, ho={:.2}, ln={:.2}, rwH={:.2}, rwF={:.2}, tR={:.2}, wellRel={:.2}, noI={:.2}, tetrB={:.2}, nonTpen={:.2}, newHpen={:.2}) | score={:.2}",
-                    i+1,
-                    p.x, p.y, p.rotation,
-                    agg_h, max_h, bump, holes, new_holes, lines, right_h, right_fill_rows, t_ready,
-                    weights.aggregate_height, weights.max_height, weights.bumpiness, weights.holes, weights.completed_lines,
-                    weights.right_well_height_penalty, weights.right_well_fill_penalty, weights.tetris_ready_bonus,
-                    weights.bumpiness_well_relief, weights.well_depth_without_i_penalty, weights.tetris_clear_bonus, weights.non_tetris_clear_penalty_per_line, weights.new_holes_penalty,
-                    s
+                    "WINNER: x={}, y={}, rot={} piece={:?} score={:.2} lines={} loss={:?} inputs={}",
+                    target.x, target.y, target.rotation, target.piece_type,
+                    eval.score, eval.cleared_lines, eval.loss, best_move
                 );
             }
+            return SearchResult {
+                best_move,
+                target: Some(target),
+                used_hold,
+                score: eval.score,
+                cleared_lines: eval.cleared_lines,
+                loss: eval.loss,
+            };
         }
-
-        // 🎯 SMART DROPPING LOGIC 🎯
-        // Check if this placement requires tucking/spinning maneuvers
-        let requires_complex_moves = self.requires_tucking_or_spinning(board, current_piece, current_x, current_y, current_rotation, best_placement);
-        
-        if debug {
-            console_log!("🧠 Movement complexity analysis: {}", if requires_complex_moves { "COMPLEX (tucking/spinning required)" } else { "SIMPLE (basic moves only)" });
-        }
-        
-        // Generate move sequence with appropriate soft drop allowance
-        let move_sequence = self.generate_move_sequence(board, current_piece, current_x, current_y, current_rotation, best_placement, arr, das, requires_complex_moves, debug);
-        
-        if debug {
-            console_log!("🛤️ Pathfinding result: {} moves generated", move_sequence.len());
-            if move_sequence.is_empty() {
-                console_log!("🚨 WARNING: Pathfinding returned empty sequence!");
-            } else {
-                console_log!("📝 Raw move sequence: [{}]", move_sequence.join(", "));
-            }
-        }
-        
-        // 🎯 SMART PATHFINDING POST-PROCESSING: Fix rotation timing issues and insert micro-drops before rotations when helpful
-        let mut improved_sequence = Vec::new();
-        let mut sim_piece = Piece::new(current_piece, current_x, current_y).with_rotation(current_rotation);
-        
-        for (i, move_action) in move_sequence.iter().enumerate() {
-            match move_action.as_str() {
-                "soft_drop" => {
-                    // Execute soft_drop
-                    while board.can_place_piece(&sim_piece.moved(0, 1)) {
-                        sim_piece.y += 1;
-                    }
-                    improved_sequence.push(move_action.clone());
-                    
-                    // Check if next move is a rotation
-                    if i + 1 < move_sequence.len() {
-                        let next_move = &move_sequence[i + 1];
-                        if next_move == "rotate_ccw" || next_move == "rotate" || next_move == "rotate_180" {
-                            // Do not inject move_down; rely on planned soft_drop timing
-                            let _no_fix = true;
-                        }
-                    }
-                },
-                "rotate_ccw" => {
-                    // Micro soft-drop to open rotation if blocked at current y
-                    if sim_piece.try_rotate_counter_clockwise(board).is_none() {
-                        if board.can_place_piece(&sim_piece.moved(0, 1)) {
-                            sim_piece = sim_piece.moved(0, 1);
-                            improved_sequence.push("move_down".to_string());
-                        }
-                    }
-                    if let Some(rotated) = sim_piece.try_rotate_counter_clockwise(board) {
-                        sim_piece = rotated;
-                        improved_sequence.push(move_action.clone());
-                        // Optional intelligent 1-cell drop between back-to-back rotations
-                        if i + 1 < move_sequence.len() {
-                            let next_move = &move_sequence[i + 1];
-                            if (next_move == "rotate_ccw" || next_move == "rotate" || next_move == "rotate_180")
-                                && board.can_place_piece(&sim_piece.moved(0, 1)) {
-                                let direct_rot_works = match next_move.as_str() {
-                                    "rotate_ccw" => sim_piece.try_rotate_counter_clockwise(board),
-                                    "rotate" => sim_piece.try_rotate_clockwise(board),
-                                    "rotate_180" => sim_piece.try_rotate_180(board),
-                                    _ => None,
-                                };
-                                let after_drop_rot = match next_move.as_str() {
-                                    "rotate_ccw" => sim_piece.moved(0, 1).try_rotate_counter_clockwise(board),
-                                    "rotate" => sim_piece.moved(0, 1).try_rotate_clockwise(board),
-                                    "rotate_180" => sim_piece.moved(0, 1).try_rotate_180(board),
-                                    _ => None,
-                                };
-                                if let Some(rot_after) = after_drop_rot {
-                                    let _better = match direct_rot_works {
-                                        Some(rot_direct) => rot_after.y <= rot_direct.y || (rot_after.y - best_placement.y).abs() < (rot_direct.y - best_placement.y).abs(),
-                                        None => true,
-                                    };
-                                    // Do not auto-inject move_down here; sequence should have planned it
-                                }
-                            }
-                        }
-                    } else {
-                        // Keep the action to preserve parity with JS executor
-                        improved_sequence.push(move_action.clone());
-                    }
-                },
-                "rotate" => {
-                    if sim_piece.try_rotate_clockwise(board).is_none() {
-                        if board.can_place_piece(&sim_piece.moved(0, 1)) {
-                            sim_piece = sim_piece.moved(0, 1);
-                            improved_sequence.push("move_down".to_string());
-                        }
-                    }
-                    let _initial_pos = (sim_piece.x, sim_piece.y);
-                    if let Some(rotated) = sim_piece.try_rotate_clockwise(board) {
-                        sim_piece = rotated;
-                        improved_sequence.push(move_action.clone());
-                        if i + 1 < move_sequence.len() {
-                            let next_move = &move_sequence[i + 1];
-                            if (next_move == "rotate_ccw" || next_move == "rotate" || next_move == "rotate_180")
-                                && board.can_place_piece(&sim_piece.moved(0, 1)) {
-                                let direct_rot_works = match next_move.as_str() {
-                                    "rotate_ccw" => sim_piece.try_rotate_counter_clockwise(board),
-                                    "rotate" => sim_piece.try_rotate_clockwise(board),
-                                    "rotate_180" => sim_piece.try_rotate_180(board),
-                                    _ => None,
-                                };
-                                let after_drop_rot = match next_move.as_str() {
-                                    "rotate_ccw" => sim_piece.moved(0, 1).try_rotate_counter_clockwise(board),
-                                    "rotate" => sim_piece.moved(0, 1).try_rotate_clockwise(board),
-                                    "rotate_180" => sim_piece.moved(0, 1).try_rotate_180(board),
-                                    _ => None,
-                                };
-                                if let Some(_rot_after) = after_drop_rot {
-                                    let _better = match direct_rot_works {
-                                        Some(rot_direct) => true || (rot_direct.y >= 0),
-                                        None => true,
-                                    };
-                                    // Do not inject move_down
-                                }
-                            }
-                        }
-                    } else {
-                        improved_sequence.push(move_action.clone());
-                    }
-                },
-                "rotate_180" => {
-                    if sim_piece.try_rotate_180(board).is_none() {
-                        if board.can_place_piece(&sim_piece.moved(0, 1)) {
-                            sim_piece = sim_piece.moved(0, 1);
-                            improved_sequence.push("move_down".to_string());
-                        }
-                    }
-                    if let Some(rotated) = sim_piece.try_rotate_180(board) {
-                        sim_piece = rotated;
-                        improved_sequence.push(move_action.clone());
-                        if i + 1 < move_sequence.len() {
-                            let next_move = &move_sequence[i + 1];
-                            if (next_move == "rotate_ccw" || next_move == "rotate" || next_move == "rotate_180")
-                                && board.can_place_piece(&sim_piece.moved(0, 1)) {
-                                let direct_rot_works = match next_move.as_str() {
-                                    "rotate_ccw" => sim_piece.try_rotate_counter_clockwise(board),
-                                    "rotate" => sim_piece.try_rotate_clockwise(board),
-                                    "rotate_180" => sim_piece.try_rotate_180(board),
-                                    _ => None,
-                                };
-                                let after_drop_rot = match next_move.as_str() {
-                                    "rotate_ccw" => sim_piece.moved(0, 1).try_rotate_counter_clockwise(board),
-                                    "rotate" => sim_piece.moved(0, 1).try_rotate_clockwise(board),
-                                    "rotate_180" => sim_piece.moved(0, 1).try_rotate_180(board),
-                                    _ => None,
-                                };
-                                if let Some(_rot_after) = after_drop_rot {
-                                    let _better = match direct_rot_works {
-                                        Some(_rot_direct) => true,
-                                        None => true,
-                                    };
-                                    // Do not inject move_down
-                                }
-                            }
-                        }
-                    } else {
-                        console_log!("⚠️ ROTATION FAILED: rotate_180 at ({}, {})", sim_piece.x, sim_piece.y);
-                        improved_sequence.push(move_action.clone());
-                    }
-                },
-                "move_to_left" => {
-                    while board.can_place_piece(&sim_piece.moved(-1, 0)) {
-                        sim_piece.x -= 1;
-                    }
-                    improved_sequence.push(move_action.clone());
-                },
-                "move_to_right" => {
-                    while board.can_place_piece(&sim_piece.moved(1, 0)) {
-                        sim_piece.x += 1;
-                    }
-                    improved_sequence.push(move_action.clone());
-                },
-                "move_down" => {
-                    if board.can_place_piece(&sim_piece.moved(0, 1)) {
-                        sim_piece.y += 1;
-                    }
-                    improved_sequence.push(move_action.clone());
-                },
-                _ => {
-                    // Other moves - just add them
-                    improved_sequence.push(move_action.clone());
-                }
-            }
-        }
-        
-        let mut final_sequence = improved_sequence;
-
-        // Finishing adjustments: if we're off from the target by a small margin, do tiny falls and a final spin
-        let mut fin_iter = 0;
-        while fin_iter < 2 {
-            fin_iter += 1;
-            let mut progressed = false;
-            // No move_down injection here; rely on planned path
-
-            // Try a final helpful rotation if rotation doesn't match, or if a rotation brings us closer to target y
-            if sim_piece.rotation != best_placement.rotation {
-                if let Some(rot) = sim_piece.try_rotate_counter_clockwise(board) {
-                    let closer = (rot.y - best_placement.y).abs() <= (sim_piece.y - best_placement.y).abs();
-                    if closer || rot.rotation == best_placement.rotation {
-                        sim_piece = rot;
-                        final_sequence.push("rotate_ccw".to_string());
-                        progressed = true;
-                    }
-                } else if let Some(rot) = sim_piece.try_rotate_clockwise(board) {
-                    let closer = (rot.y - best_placement.y).abs() <= (sim_piece.y - best_placement.y).abs();
-                    if closer || rot.rotation == best_placement.rotation {
-                        sim_piece = rot;
-                        final_sequence.push("rotate".to_string());
-                        progressed = true;
-                    }
-                }
-            } else {
-                // Rotations match, but if a rotation helps reach exact target y, try it
-                if let Some(rot) = sim_piece.try_rotate_counter_clockwise(board) {
-                    if (rot.y - best_placement.y).abs() < (sim_piece.y - best_placement.y).abs() {
-                        sim_piece = rot;
-                        final_sequence.push("rotate_ccw".to_string());
-                        progressed = true;
-                    }
-                }
-            }
-
-            // Stop if aligned or no progress
-            if (sim_piece.x, sim_piece.y, sim_piece.rotation) == (best_placement.x, best_placement.y, best_placement.rotation) || !progressed {
-                break;
-            }
-        }
-        
-        if requires_complex_moves {
-            // Complex placement that requires tucking/spinning - soft_drop may be used during pathfinding
-            if debug {
-                console_log!("🧠 SMART DROP: Complex placement detected - allowing soft_drop in pathfinding");
-            }
-            // Ensure we finish the placement; always end with hard_drop regardless of soft drops
-        } else {
-            // Simple placement - pathfinding avoided soft_drop
-            if debug {
-                console_log!("🧠 SMART DROP: Simple placement detected");
-            }
-            // Simple placement logic continues
-        }
-
-        // No heuristic finisher here; rely on search graph to discover tuck sequences naturally
-
-        // Always end with hard_drop (unified policy for consistency with human control)
-        if !final_sequence.iter().any(|m| m == "hard_drop") {
-            final_sequence.push("hard_drop".to_string());
-            if debug { console_log!("🎯 FINALIZE: Added hard_drop at end"); }
-        }
-        
-        let best_move = final_sequence.join(",");
-
-        if debug {
-            console_log!("🎯 FINAL SEQUENCE: '{}'", best_move);
-            console_log!("🚀🚀🚀 === TETRIS AI ANALYSIS END === 🚀🚀🚀");
-        }
-
-        (best_move, best_placement.clone(), best_eval.score)
+        SearchResult::default()
     }
 
-    fn generate_all_placements(&self, board: &Board, piece_type: PieceType, current_x: i32, current_y: i32, current_rotation: usize, debug: bool) -> Vec<Placement> {
-        let mut placements = Vec::new();
-        let mut visited = HashSet::new();
-        let mut queue = VecDeque::new();
-        
-        if debug { console_log!("✅ Starting from current position: ({}, {}) rotation {}", current_x, current_y, current_rotation); }
-        
-        // Start from current position
-        let start_piece = Piece::new(piece_type, current_x, current_y).with_rotation(current_rotation);
-        if board.can_place_piece(&start_piece) {
-            queue.push_back(start_piece);
-            visited.insert((current_x, current_y, current_rotation));
+    // Keep the classic traversal order for equal scores. Wall shifts and full
+    // descents are chains of taps, so only the path search needs those edges.
+    pub(crate) fn generate_all_placements(
+        &self,
+        board: &Board,
+        piece_type: PieceType,
+        current_x: i32,
+        current_y: i32,
+        current_rotation: usize,
+        debug: bool,
+    ) -> Vec<Placement> {
+        let start = Piece::new(piece_type, current_x, current_y).with_rotation(current_rotation);
+        if !valid_start(board, &start) {
+            if debug {
+                console_log!("Blocked starting pose: {:?}", start);
+            }
+            return Vec::new();
         }
-        
-        let mut iterations = 0;
-        const MAX_ITERATIONS: usize = 100000; // Massively increased
-        
+
+        let mut placements = Vec::new();
+        let mut visited = HashSet::from([start]);
+        let mut queue = VecDeque::from([start]);
         while let Some(piece) = queue.pop_front() {
-            iterations += 1;
-            if iterations > MAX_ITERATIONS {
-                if debug { console_log!("⚠️ BFS reached max iterations limit"); }
-                break;
-            }
-            
-            // 🎯 VALIDATE PLACEMENT: Reject any placement with blocks outside board bounds
-            let mut is_valid_placement = true;
-            if let Some(mask) = piece.get_mask() {
-                for (row_idx, &row_mask) in mask.iter().enumerate() {
-                    if row_mask == 0 { continue; }
-                    
-                    for bit_pos in 0..16 {
-                        if (row_mask & (1 << bit_pos)) != 0 {
-                            let block_x = bit_pos as i32;
-                            // Mask rows are: [y-1, y+0, y+1, y+2], so row_idx 0 = y-1
-                            let block_y = piece.y + (row_idx as i32) - 1;
-                            
-                            // Reject if block is outside board bounds
-                            if block_x < 0 || block_x >= 10 || block_y < 0 || block_y >= 40 {
-                                is_valid_placement = false;
-                                break;
-                            }
-                        }
-                    }
-                    if !is_valid_placement { break; }
-                }
-            }
-            
-            // Only add to placements if all blocks are within bounds AND piece is locked (cannot move down)
-            let is_locked = !board.can_place_piece(&piece.moved(0, 1));
-            
-            if is_valid_placement && is_locked {
-                if debug && placements.len() < 20 {
-                    console_log!("   📍 Found locked placement #{}: ({}, {}) rot {}", placements.len() + 1, piece.x, piece.y, piece.rotation);
-                }
+            let down = play(board, piece, "move_down");
+            if down.is_none() {
                 placements.push(Placement {
                     x: piece.x,
                     y: piece.y,
                     rotation: piece.rotation,
                 });
             }
-
-
-            // Successor states with kick-aware rotations
-            let mut moves = vec![
-                piece.moved(0, 1),   // Soft Drop (gravity - y increases downward)
-                piece.moved(1, 0),   // Right
-                piece.moved(-1, 0),  // Left
+            let moves = [
+                down,
+                play(board, piece, "move_right"),
+                play(board, piece, "move_left"),
+                piece.try_rotate_clockwise(board),
+                piece.try_rotate_counter_clockwise(board),
+                piece.try_rotate_180(board),
             ];
-            
-            // Add kick-aware rotations
-            if let Some(cw_piece) = piece.try_rotate_clockwise(board) {
-                moves.push(cw_piece);
-            }
-            if let Some(ccw_piece) = piece.try_rotate_counter_clockwise(board) {
-                moves.push(ccw_piece);
-            }
-            if let Some(rot180_piece) = piece.try_rotate_180(board) {
-                moves.push(rot180_piece);
-            }
-    
-            for next_piece in &moves {
-                if visited.insert((next_piece.x, next_piece.y, next_piece.rotation)) {
-                    if board.can_place_piece(next_piece) {
-                        queue.push_back(*next_piece);
-                    }
+            for next in moves.into_iter().flatten() {
+                if visited.insert(next) {
+                    queue.push_back(next);
                 }
             }
         }
-        
-        let final_placements: Vec<Placement> = placements.into_iter().collect();
         if debug {
-            console_log!("✅ Placement generation COMPLETE: {} total placements found", final_placements.len());
-            console_log!("📈 BFS Statistics: {} iterations", iterations);
+            console_log!(
+                "Reachable placements from {:?}: {}",
+                start,
+                placements.len()
+            );
         }
-        
-        if final_placements.is_empty() {
-            console_log!("🚨 CRITICAL: No final placements generated! This suggests the piece is completely trapped.");
-        } else {
-            if debug {
-                console_log!("📋 Sample placements found: ");
-                for (i, placement) in final_placements.iter().take(5).enumerate() {
-                    console_log!("   {}. x={}, y={}, rot={}", i+1, placement.x, placement.y, placement.rotation);
-                }
-                if final_placements.len() > 5 {
-                    console_log!("   ... and {} more placements", final_placements.len() - 5);
-                }
-            }
-        }
-    
-        final_placements
-    }
-
-    /// Public debug method for CLI testing - generates all placements with stdout output
-    pub fn generate_all_placements_debug(&self, board: &Board, piece_type: PieceType, current_x: i32, current_y: i32, current_rotation: usize) -> Vec<Placement> {
-        let mut placements = Vec::new();
-        let mut visited = HashSet::new();
-        let mut queue = VecDeque::new();
-        
-        println!("✅ Starting from current position: ({}, {}) rotation {}", current_x, current_y, current_rotation);
-        
-        // Start from current position
-        let start_piece = Piece::new(piece_type, current_x, current_y).with_rotation(current_rotation);
-        if board.can_place_piece(&start_piece) {
-            queue.push_back(start_piece);
-            visited.insert((current_x, current_y, current_rotation));
-        } else {
-            println!("❌ Cannot place piece at start position!");
-            return placements;
-        }
-        
-        let mut iterations = 0;
-        const MAX_ITERATIONS: usize = 10000;
-        
-        while let Some(piece) = queue.pop_front() {
-            iterations += 1;
-            if iterations > MAX_ITERATIONS {
-                println!("⚠️ BFS reached max iterations limit");
-                break;
-            }
-            
-            // Validate placement
-            let mut is_valid_placement = true;
-            if let Some(mask) = piece.get_mask() {
-                for (row_idx, &row_mask) in mask.iter().enumerate() {
-                    if row_mask == 0 { continue; }
-                    
-                    for bit_pos in 0..16 {
-                        if (row_mask & (1 << bit_pos)) != 0 {
-                            let block_x = bit_pos as i32;
-                            // Mask rows are: [y-1, y+0, y+1, y+2], so row_idx 0 = y-1
-                            let block_y = piece.y + (row_idx as i32) - 1;
-                            
-                            if block_x < 0 || block_x >= 10 || block_y < 0 || block_y >= 40 {
-                                is_valid_placement = false;
-                                break;
-                            }
-                        }
-                    }
-                    if !is_valid_placement { break; }
-                }
-            }
-            
-            // Only add if locked (cannot move down)
-            let is_locked = !board.can_place_piece(&piece.moved(0, 1));
-            if is_valid_placement && is_locked {
-                println!("   📍 Found locked placement #{}: ({}, {}) rot {}", placements.len() + 1, piece.x, piece.y, piece.rotation);
-                placements.push(Placement {
-                    x: piece.x,
-                    y: piece.y,
-                    rotation: piece.rotation,
-                });
-            }
-            
-            // Successor states
-            let mut moves = vec![
-                piece.moved(0, 1),   // Soft Drop
-                piece.moved(1, 0),   // Right
-                piece.moved(-1, 0),  // Left
-            ];
-            
-            // Add kick-aware rotations
-            if let Some(cw_piece) = piece.try_rotate_clockwise(board) {
-                moves.push(cw_piece);
-            }
-            if let Some(ccw_piece) = piece.try_rotate_counter_clockwise(board) {
-                moves.push(ccw_piece);
-            }
-            if let Some(rot180_piece) = piece.try_rotate_180(board) {
-                moves.push(rot180_piece);
-            }
-    
-            for next_piece in &moves {
-                if visited.insert((next_piece.x, next_piece.y, next_piece.rotation)) {
-                    if board.can_place_piece(next_piece) {
-                        queue.push_back(*next_piece);
-                    }
-                }
-            }
-        }
-        
-        println!("✅ Placement generation COMPLETE: {} total placements found in {} iterations", placements.len(), iterations);
         placements
     }
 
-    /// Public debug method for CLI testing - generates move sequence with stdout output
-    pub fn generate_move_sequence_debug(&self, board: &Board, piece_type: PieceType, current_x: i32, current_y: i32, current_rotation: usize, target: &Placement) -> Vec<String> {
-        self.generate_move_sequence(board, piece_type, current_x, current_y, current_rotation, target, 16, 100, true, true)
+    pub fn generate_all_placements_debug(
+        &self,
+        board: &Board,
+        piece_type: PieceType,
+        current_x: i32,
+        current_y: i32,
+        current_rotation: usize,
+    ) -> Vec<Placement> {
+        self.generate_all_placements(
+            board,
+            piece_type,
+            current_x,
+            current_y,
+            current_rotation,
+            true,
+        )
     }
 
+    /// The CLI asks for inputs to reach an exact pose without locking.
+    pub fn generate_move_sequence_debug(
+        &self,
+        board: &Board,
+        piece_type: PieceType,
+        current_x: i32,
+        current_y: i32,
+        current_rotation: usize,
+        target: &Placement,
+    ) -> Vec<String> {
+        let start = Piece::new(piece_type, current_x, current_y).with_rotation(current_rotation);
+        let goal = Piece::new(piece_type, target.x, target.y).with_rotation(target.rotation);
+        let path = route(board, start, true, |piece| piece == goal);
+        console_log!("Route from {:?} to {:?}: {:?}", start, goal, path);
+        path.unwrap_or_default()
+            .into_iter()
+            .map(String::from)
+            .collect()
+    }
+}
 
-    fn evaluate_placement(&self, board: &Board, piece_type: PieceType, placement: &Placement, weights: &EvaluationWeights) -> Option<PlacementEvaluation> {
-        let mut piece = Piece::new(piece_type, placement.x, placement.y).with_rotation(placement.rotation);
-        if !board.can_place_piece(&piece) {
-            return None;
-        }
-
-        // Always evaluate the landed (gravity-resolved) position to avoid mid-air locks
-        while board.can_place_piece(&piece.moved(0, 1)) {
-            piece = piece.moved(0, 1);
-        }
-
-        let mut predicted_board = board.clone();
-        // Count holes before placement
-        let (_agg_h0, _max_h0, holes_before, _bump0) = predicted_board.get_evaluation_metrics();
-        predicted_board.lock_piece(&piece);
-        let cleared = predicted_board.clear_lines();
-        
-        let _heights_after = predicted_board.get_heights();
-
-        // Incorporate line clear reward directly here to ensure evaluation sees it
-        let mut eval = predicted_board.evaluate(weights).score;
-        if cleared.cleared_lines > 0 {
-            // Base per-line reward
-            eval += (cleared.cleared_lines as f64) * weights.completed_lines;
-            // Strong global preference for tetrises
-            if cleared.cleared_lines == 4 {
-                eval += weights.tetris_clear_bonus;
-            } else {
-                // Penalize non-tetris clears per line to push engine toward 4-lines
-                eval -= (cleared.cleared_lines as f64) * weights.non_tetris_clear_penalty_per_line;
-            }
-        }
-        // Apply strong penalty for new holes introduced by this placement
-        let (_agg_h1, _max_h1, holes_after, _bump1) = predicted_board.get_evaluation_metrics();
-        let new_holes = (holes_after - holes_before).max(0.0);
-        if new_holes > 0.0 && weights.new_holes_penalty > 0.0 {
-            eval -= new_holes * weights.new_holes_penalty;
-        }
-        // Reward for clearing existing holes (downstack progress)
-        let holes_cleared = (holes_before - holes_after).max(0.0);
-        if holes_cleared > 0.0 && weights.holes_cleared_bonus != 0.0 {
-            eval += holes_cleared * weights.holes_cleared_bonus;
-        }
-
-        // console_log!("   [Eval] Pos: ({}, {}), Rot: {} -> Score: {:.2} (Holes: {:.1}, NewHoles: {:.1})", placement.x, piece.y, placement.rotation, eval, holes_after, new_holes);
-
-        Some(PlacementEvaluation {
-            score: eval,
+// Placements are already grounded. Test the new piece's occupied cells before
+// awarding clears, then test the next queue spawn on the compacted board.
+fn evaluate_placement(
+    board: &Board,
+    piece: Piece,
+    next: Option<Piece>,
+    weights: &EvaluationWeights,
+    holes_before: f64,
+) -> Option<PlacementEvaluation> {
+    if piece.y <= FIRST_VISIBLE_ROW
+        && piece
+            .get_mask()?
+            .iter()
+            .enumerate()
+            .any(|(i, &row)| row != 0 && piece.y + i as i32 - 1 < FIRST_VISIBLE_ROW)
+    {
+        return Some(PlacementEvaluation {
+            score: 0.0,
             landed_y: piece.y,
-        })
+            cleared_lines: 0,
+            loss: Some(SearchLoss::HiddenLock),
+        });
     }
 
-    fn generate_move_sequence(&self, board: &Board, piece_type: PieceType, current_x: i32, current_y: i32, current_rotation: usize, placement: &Placement, _arr: u32, _das: u32, allow_soft_drops: bool, debug: bool) -> Vec<String> {
-        use std::collections::{BinaryHeap, HashMap};
-        use std::cmp::Ordering;
+    let mut after = *board;
+    after.lock_piece(&piece);
+    let cleared_lines = after.clear_lines().cleared_lines;
+    let loss = next
+        .filter(|p| !after.can_place_piece(p))
+        .map(|_| SearchLoss::BlockedNextSpawn);
+    let score = score_after(&after, cleared_lines, weights, holes_before);
+    Some(PlacementEvaluation {
+        score,
+        landed_y: piece.y,
+        cleared_lines,
+        loss,
+    })
+}
 
-        console_log!("🛤️ PATHFINDING START: From ({}, {}) rot {} → Target ({}, {}) rot {}", 
-                     current_x, current_y, current_rotation,
-                     placement.x, placement.y, placement.rotation);
-        if debug { console_log!("🎛️ Pathfinding mode: {}", if allow_soft_drops { "COMPLEX (soft drops allowed)" } else { "SIMPLE (hard drop only)" }); }
+pub(crate) fn score_after(
+    after: &Board,
+    cleared_lines: usize,
+    weights: &EvaluationWeights,
+    holes_before: f64,
+) -> f64 {
+    let mut score = after.evaluate(weights).score;
+    score += cleared_lines as f64 * weights.completed_lines;
+    if cleared_lines == 4 {
+        score += weights.tetris_clear_bonus;
+    } else {
+        score -= cleared_lines as f64 * weights.non_tetris_clear_penalty_per_line;
+    }
 
-        // For simple placements, target stance only (x, rotation). Final y is handled via hard_drop in JS.
-        let actual_target = if allow_soft_drops {
-            // Complex placement: use exact target coordinates
-            (placement.x, placement.y, placement.rotation)
-        } else {
-            if debug { console_log!("🎯 SIMPLE TARGET CALCULATION: Target stance x={} rot={}", placement.x, placement.rotation); }
-            (placement.x, current_y, placement.rotation)
+    if weights.new_holes_penalty > 0.0 || weights.holes_cleared_bonus != 0.0 {
+        let holes_after = after.get_evaluation_metrics().2;
+        score -= (holes_after - holes_before).max(0.0) * weights.new_holes_penalty.max(0.0);
+        score += (holes_before - holes_after).max(0.0) * weights.holes_cleared_bonus;
+    }
+    score
+}
+
+// One successful keypress. A grounded hard drop still locks the piece.
+fn play(board: &Board, piece: Piece, input: &str) -> Option<Piece> {
+    let (dx, dy, repeat) = match input {
+        "rotate" => return piece.try_rotate_clockwise(board),
+        "rotate_ccw" => return piece.try_rotate_counter_clockwise(board),
+        "rotate_180" => return piece.try_rotate_180(board),
+        "move_left" => (-1, 0, false),
+        "move_right" => (1, 0, false),
+        "move_down" => (0, 1, false),
+        "move_to_left" => (-1, 0, true),
+        "move_to_right" => (1, 0, true),
+        "soft_drop" | "hard_drop" => (0, 1, true),
+        _ => return None,
+    };
+    let mut moved = piece;
+    while board.can_place_piece(&moved.moved(dx, dy)) {
+        moved = moved.moved(dx, dy);
+        if !repeat {
+            break;
+        }
+    }
+    (moved != piece || input == "hard_drop").then_some(moved)
+}
+
+// Breadth first gives the fewest button presses, including wall shifts.
+// Save one predecessor per pose and reconstruct only the winning route.
+fn route(
+    board: &Board,
+    start: Piece,
+    allow_descents: bool,
+    reached: impl Fn(Piece) -> bool,
+) -> Option<Vec<&'static str>> {
+    if !valid_start(board, &start) {
+        return None;
+    }
+    let direct = [
+        "rotate",
+        "rotate_ccw",
+        "rotate_180",
+        "move_left",
+        "move_right",
+        "move_to_left",
+        "move_to_right",
+    ];
+    let descents: &[&str] = if allow_descents {
+        &["soft_drop", "move_down"]
+    } else {
+        &[]
+    };
+    let mut queue = VecDeque::from([start]);
+    let mut parents = HashMap::from([(start, None)]);
+    while let Some(mut piece) = queue.pop_front() {
+        if reached(piece) {
+            let mut path = Vec::new();
+            while let Some((parent, input)) = parents[&piece] {
+                path.push(input);
+                piece = parent;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for &input in direct.iter().chain(descents) {
+            if let Some(next) = play(board, piece, input) {
+                if let Entry::Vacant(entry) = parents.entry(next) {
+                    entry.insert(Some((piece, input)));
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Inputs from the active (or already swapped) pose through the locking drop.
+pub(crate) fn verified_route(
+    board: &Board,
+    start: Piece,
+    target: Piece,
+) -> Option<Vec<&'static str>> {
+    // A stance above an overhang can match x and rotation but miss the lock.
+    // Try the first matching stance, then search with descents if its drop
+    // misses. Chasing the exact row with rotations alone can loop down a wall.
+    for allow_descents in [false, true] {
+        let reached = |piece: Piece| {
+            piece.x == target.x
+                && piece.rotation == target.rotation
+                && (!allow_descents || play(board, piece, "hard_drop") == Some(target))
         };
-
-        if debug { console_log!("🎯 ACTUAL PATHFINDING TARGET: ({}, {}) rot {}", actual_target.0, actual_target.1, actual_target.2); }
-
-        #[derive(Clone, Eq, PartialEq)]
-        struct State {
-            cost: usize,
-            piece: Piece,
-            path: Vec<String>,
-        }
-
-        impl Ord for State {
-            fn cmp(&self, other: &Self) -> Ordering {
-                other.cost.cmp(&self.cost)
+        if let Some(mut inputs) = route(board, start, allow_descents, reached) {
+            inputs.push("hard_drop");
+            let landed = inputs
+                .iter()
+                .try_fold(start, |piece, input| play(board, piece, input));
+            if landed == Some(target) {
+                return Some(inputs);
             }
         }
-        
-        impl PartialOrd for State {
-            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-                Some(self.cmp(other))
-            }
-        }
+    }
+    None
+}
 
-        // Start from current position instead of spawn position
-        let start_piece = Piece::new(piece_type, current_x, current_y).with_rotation(current_rotation);
-        
-        // Validate current position is legal for pathfinding
-        if !board.can_place_piece(&start_piece) {
-            console_log!("⚠️ WARNING: Current piece position ({}, {}) rotation {} is invalid for pathfinding! Returning empty sequence.", 
-                         current_x, current_y, current_rotation);
-            return vec![];
-        }
-        
-        if debug { console_log!("✅ Pathfinding starting point validated: ({}, {}) rotation {}", current_x, current_y, current_rotation); }
-        
-        let mut dists = HashMap::new();
-        let mut pq = BinaryHeap::new();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use PieceType::*;
 
-        dists.insert((start_piece.x, start_piece.y, start_piece.rotation), (0, Vec::new()));
-        pq.push(State { cost: 0, piece: start_piece, path: Vec::new() });
+    fn balanced(
+        board: &Board,
+        active: Piece,
+        next: Option<PieceType>,
+        held: Option<PieceType>,
+        can_hold: bool,
+    ) -> SearchResult {
+        SearchEngine::new().search(
+            board,
+            active.piece_type,
+            active.x,
+            active.y,
+            active.rotation,
+            next,
+            held,
+            can_hold,
+            Strategy::Balanced,
+            16,
+            133,
+            false,
+        )
+    }
 
-        let mut iterations = 0;
-
-        while let Some(State { cost, piece, path }) = pq.pop() {
-            iterations += 1;
-            
-            // Remove excessive pathfinding progress logging
-            // if iterations % 500 == 0 && iterations > 0 {
-            //     console_log!("🔄 Pathfinding progress: {} iterations, queue size: {}", iterations, pq.len());
-            // }
-            
-            if cost > dists.get(&(piece.x, piece.y, piece.rotation)).unwrap_or(&(usize::MAX, Vec::new())).0 {
-                continue;
-            }
-
-            if debug && iterations % 100 == 0 {
-                console_log!("   [Path] Iter: {}, Pos: ({}, {}), Rot: {}, Cost: {}, Path: [{}]", iterations, piece.x, piece.y, piece.rotation, cost, path.join(","));
-            }
-
-            // Check if we reached the actual target
-            // Prefer simpler paths: if we reach the target, but there exists an equal-cost path with no rotations, prefer it.
-            let reached_target = if allow_soft_drops {
-                piece.x == actual_target.0 && piece.y == actual_target.1 && piece.rotation == actual_target.2
-            } else {
-                piece.x == actual_target.0 && piece.rotation == actual_target.2
-            };
-
-            if reached_target {
-                if debug {
-                    console_log!("🎯 PATHFINDING SUCCESS: Target reached in {} iterations", iterations);
-                    console_log!("📝 Solution path ({} moves): [{}]", path.len(), path.join(", "));
-                    console_log!("💰 Final cost: {}", cost);
-                }
-                // Simplicity tie-break: try to find an equal-cost or cheaper path with fewer rotations (finesse-first)
-                // We only attempt a quick local improvement by penalizing rotations when building successors already.
-                
-                // DETAILED STEP-BY-STEP SIMULATION LOG
-                if debug { console_log!("🔍 🔍 PATHFINDING STEP-BY-STEP SIMULATION:"); }
-                let mut sim_piece = start_piece;
-                if debug { console_log!("   START: position ({}, {}) rotation {}", sim_piece.x, sim_piece.y, sim_piece.rotation); }
-                
-                for (step_num, move_action) in path.iter().enumerate() {
-                    match move_action.as_str() {
-                        "rotate" => {
-                            let initial_pos = (sim_piece.x, sim_piece.y);
-                            if let Some(rotated) = sim_piece.try_rotate_clockwise_debug(board) {
-                                if debug { console_log!("   {}: '{}' → ({},{}) rot {} to ({},{}) rot {} [Δx={}, Δy={}]", 
-                                            step_num + 1, move_action, 
-                                            initial_pos.0, initial_pos.1, sim_piece.rotation,
-                                            rotated.x, rotated.y, rotated.rotation,
-                                            rotated.x - initial_pos.0, rotated.y - initial_pos.1); }
-                                sim_piece = rotated;
-                            } else {
-                                if debug { console_log!("   {}: '{}' → FAILED (no valid rotation)", step_num + 1, move_action); }
-                            }
-                        },
-                        "rotate_ccw" => {
-                            if let Some(rotated) = sim_piece.try_rotate_counter_clockwise(board) {
-                                if debug { console_log!("   {}: '{}' → position ({}, {}) rotation {}", 
-                                            step_num + 1, move_action, rotated.x, rotated.y, rotated.rotation); }
-                                sim_piece = rotated;
-                            } else {
-                                if debug { console_log!("   {}: '{}' → FAILED (no valid rotation)", step_num + 1, move_action); }
-                            }
-                        },
-                        "rotate_180" => {
-                            if let Some(rotated) = sim_piece.try_rotate_180(board) {
-                                if debug { console_log!("   {}: '{}' → position ({}, {}) rotation {}", 
-                                            step_num + 1, move_action, rotated.x, rotated.y, rotated.rotation); }
-                                sim_piece = rotated;
-                            } else {
-                                if debug { console_log!("   {}: '{}' → FAILED (no valid rotation)", step_num + 1, move_action); }
-                            }
-                        },
-                        "soft_drop" => {
-                            let mut sd_piece = sim_piece.clone();
-                            let start_y = sd_piece.y;
-                            while board.can_place_piece(&sd_piece.moved(0, 1)) {
-                                sd_piece.y += 1;
-                            }
-                            if debug { console_log!("   {}: '{}' → position ({}, {}) rotation {} (dropped {} cells)", 
-                                        step_num + 1, move_action, sd_piece.x, sd_piece.y, sd_piece.rotation, sd_piece.y - start_y); }
-                            sim_piece = sd_piece;
-                        },
-                        "move_left" => {
-                            let moved = sim_piece.moved(-1, 0);
-                            if debug { console_log!("   {}: '{}' → position ({}, {}) rotation {}", 
-                                        step_num + 1, move_action, moved.x, moved.y, moved.rotation); }
-                            sim_piece = moved;
-                        },
-                        "move_right" => {
-                            let moved = sim_piece.moved(1, 0);
-                            if debug { console_log!("   {}: '{}' → position ({}, {}) rotation {}", 
-                                        step_num + 1, move_action, moved.x, moved.y, moved.rotation); }
-                            sim_piece = moved;
-                        },
-                        "move_down" => {
-                            let moved = sim_piece.moved(0, 1);
-                            if debug { console_log!("   {}: '{}' → position ({}, {}) rotation {}", 
-                                        step_num + 1, move_action, moved.x, moved.y, moved.rotation); }
-                            sim_piece = moved;
-                        },
-                        "move_to_left" => {
-                            let mut das_piece = sim_piece.clone();
-                            let start_x = das_piece.x;
-                            while board.can_place_piece(&das_piece.moved(-1, 0)) {
-                                das_piece.x -= 1;
-                            }
-                            if debug { console_log!("   {}: '{}' → position ({}, {}) rotation {} (moved {} cells left)", 
-                                        step_num + 1, move_action, das_piece.x, das_piece.y, das_piece.rotation, start_x - das_piece.x); }
-                            sim_piece = das_piece;
-                        },
-                        "move_to_right" => {
-                            let mut das_piece = sim_piece.clone();
-                            let start_x = das_piece.x;
-                            while board.can_place_piece(&das_piece.moved(1, 0)) {
-                                das_piece.x += 1;
-                            }
-                            if debug { console_log!("   {}: '{}' → position ({}, {}) rotation {} (moved {} cells right)", 
-                                        step_num + 1, move_action, das_piece.x, das_piece.y, das_piece.rotation, das_piece.x - start_x); }
-                            sim_piece = das_piece;
-                        },
-                        _ => {
-                            if debug { console_log!("   {}: '{}' → UNKNOWN MOVE", step_num + 1, move_action); }
-                        }
-                    }
-                }
-                
-                if allow_soft_drops {
-                    if debug { console_log!("   FINAL: position ({}, {}) rotation {} (target was ({}, {}) rotation {})", 
-                               sim_piece.x, sim_piece.y, sim_piece.rotation,
-                               actual_target.0, actual_target.1, actual_target.2); }
-                } else {
-                    if debug { console_log!("   FINAL: position ({}, {}) rotation {} (target stance was x={} rotation {})", 
-                               sim_piece.x, sim_piece.y, sim_piece.rotation,
-                               actual_target.0, actual_target.2); }
-                }
-
-                if (allow_soft_drops && sim_piece.x == actual_target.0 && sim_piece.y == actual_target.1 && sim_piece.rotation == actual_target.2)
-                    || (!allow_soft_drops && sim_piece.x == actual_target.0 && sim_piece.rotation == actual_target.2) {
-                    if debug { console_log!("   ✅ SIMULATION MATCHES TARGET"); }
-                } else {
-                    if debug { console_log!("   ❌ SIMULATION MISMATCH - this suggests a pathfinding bug!"); }
-                }
-                
-                // 🎯 VISUAL DEBUG: Show simulated final position
-                let mut sim_visual_board = board.clone();
-                if let Some(mask) = sim_piece.get_mask() {
-                    for (i, &row_mask) in mask.iter().enumerate() {
-                        if row_mask == 0 { continue; }
-                        let board_y = sim_piece.y + i as i32;
-                        if board_y >= 0 && board_y < sim_visual_board.rows.len() as i32 {
-                            for bit_pos in 0..10 {
-                                if (row_mask & (1 << bit_pos)) != 0 {
-                                    // Mark simulated final position
-                                    sim_visual_board.rows[board_y as usize] |= 1 << bit_pos;
-                                }
-                            }
-                        }
-                    }
-                }
-                if debug { sim_visual_board.display_board("🔍 SIMULATED FINAL POSITION (where pathfinding thinks piece will land)", None); }
-                
-                return path;
-            }
-            
-            let mut moves: Vec<(Piece, &str, usize)> = Vec::new();
-            
-            // Kick-aware rotation moves with heuristic costs relative to target
-            let target_x = placement.x;
-            let target_rot = placement.rotation;
-            let rot_cost_for = |from: &Piece, to: &Piece| -> usize {
-                let dy = (to.y - from.y).max(0) as isize; // downward kick cells
-                let dx = (to.x - from.x).abs() as isize;   // lateral kick cells
-                let base = 1isize; // one rotate key
-                let dy_penalty = if allow_soft_drops { dy * 3 } else { dy * 50 };
-                let dx_penalty = dx * 2; // discourage lateral kicks
-                // Alignment heuristics: prefer rotations that match target rotation and reduce x distance
-                let align_bonus = if to.rotation == target_rot { -1 } else { 0 };
-                let dist_before = (from.x - target_x).abs() as isize;
-                let dist_after = (to.x - target_x).abs() as isize;
-                let dist_delta_penalty = (dist_after - dist_before).max(0); // penalize moving away from target x
-                (base + dy_penalty + dx_penalty + dist_delta_penalty + align_bonus).max(0) as usize
-            };
-            if let Some(cw_piece) = piece.try_rotate_clockwise(board) {
-                let rot_cost = rot_cost_for(&piece, &cw_piece);
-                moves.push((cw_piece, "rotate", rot_cost));
-            }
-            if let Some(ccw_piece) = piece.try_rotate_counter_clockwise(board) {
-                let rot_cost = rot_cost_for(&piece, &ccw_piece);
-                moves.push((ccw_piece, "rotate_ccw", rot_cost));
-            }
-            if let Some(rot180_piece) = piece.try_rotate_180(board) {
-                let rot_cost = rot_cost_for(&piece, &rot180_piece).saturating_sub(1); // slight bias for 180 first when useful
-                moves.push((rot180_piece, "rotate_180", rot_cost));
-            }
-            
-            // Single-step horizontal moves for precise alignment
-            let step_left = piece.moved(-1, 0);
-            if board.can_place_piece(&step_left) {
-                // When target is to the right, prefer not to step left unless it decreases kick depth or enables rotation
-                let prefer = if allow_soft_drops { 3 } else { 1 };
-                moves.push((step_left, "move_left", prefer));
-            }
-            let step_right = piece.moved(1, 0);
-            if board.can_place_piece(&step_right) {
-                let prefer = if allow_soft_drops { 1 } else { 1 };
-                moves.push((step_right, "move_right", prefer));
-            }
-
-            // Soft drop / micro-drop - only allow if complex moves are permitted
-            if allow_soft_drops {
-                // Precise single-step drop to enable interleaved tuck timing
-                let one_down = piece.moved(0, 1);
-                if board.can_place_piece(&one_down) {
-                    moves.push((one_down, "move_down", 1));
-                }
-
-                // Full soft drop to floor - lower cost to favor horizontal-first paths
-                let mut sd_piece = piece.clone();
-                while board.can_place_piece(&sd_piece.moved(0, 1)) {
-                    sd_piece.y += 1;
-                }
-                if sd_piece.y > piece.y {
-                    // Lower cost: favor aligning horizontally first, then soft drop
-                    let misalign_x = (piece.x - target_x).abs() as usize;
-                    // Cost of 2 base + 1 per column of misalignment
-                    let sd_cost = 2 + misalign_x;
-                    moves.push((sd_piece, "soft_drop", sd_cost));
-                }
-            }
-
-            // DAS-like moves: enabled for ALL placements for shorter paths
-            // Cost of 1 for all - DAS is efficient and should be preferred
-            let das_cost = 1;
-            
-            let mut left_das_piece = piece.clone();
-            while board.can_place_piece(&left_das_piece.moved(-1, 0)) {
-                left_das_piece.x -= 1;
-            }
-            if left_das_piece.x != piece.x {
-                moves.push((left_das_piece, "move_to_left", das_cost));
-            }
-
-            let mut right_das_piece = piece.clone();
-            while board.can_place_piece(&right_das_piece.moved(1, 0)) {
-                right_das_piece.x += 1;
-            }
-            if right_das_piece.x != piece.x {
-                moves.push((right_das_piece, "move_to_right", das_cost));
-            }
-
-            for (next_piece, action, action_cost) in moves {
-                if board.can_place_piece(&next_piece) {
-                    let next_key = (next_piece.x, next_piece.y, next_piece.rotation);
-                    let new_cost = cost + action_cost;
-
-                    if new_cost < dists.get(&next_key).unwrap_or(&(usize::MAX, Vec::new())).0 {
-                        let mut new_path = path.clone();
-                        new_path.push(action.to_string());
-                        dists.insert(next_key, (new_cost, new_path.clone()));
-                        pq.push(State { cost: new_cost, piece: next_piece, path: new_path });
-                    }
-                }
-            }
-        }
-        
-        // Fallback - check if we can reach target by any path found
-        if debug {
-            console_log!("🚨 PATHFINDING FAILED: No direct path found after {} iterations", iterations);
-            console_log!("🔍 Checking for any partial solutions...");
-        }
-        
-        let fallback_result = dists.get(&(placement.x, placement.y, placement.rotation))
-            .map(|(_, path)| path.clone())
-            .unwrap_or_else(|| vec![]);
-            
-        if fallback_result.is_empty() {
-            if debug { console_log!("❌ No fallback path available to target position"); }
+    // Play the returned wire commands through the Rust controls. Supply the
+    // actual host spawn explicitly so this also checks search's assumptions.
+    fn replay(board: &Board, mut piece: Piece, swap: Option<Piece>, moves: &str) -> Piece {
+        assert!(board.can_place_piece(&piece));
+        let moves = if let Some(rest) = moves.strip_prefix("hold,") {
+            piece = swap.expect("hold unavailable");
+            assert!(board.can_place_piece(&piece), "blocked hold");
+            rest
         } else {
-            if debug { console_log!("🔄 Found fallback path ({} moves): [{}]", fallback_result.len(), fallback_result.join(", ")); }
-        }
-        
-        fallback_result
-    }
-
-    // Helper function to determine if a placement requires tucking/spinning
-    fn requires_tucking_or_spinning(&self, board: &Board, piece_type: PieceType, current_x: i32, current_y: i32, current_rotation: usize, placement: &Placement) -> bool {
-        // Start from current position instead of spawn position
-        let start_piece = Piece::new(piece_type, current_x, current_y).with_rotation(current_rotation);
-        
-        // Check if we can reach the target placement with only simple moves
-        // Simple sequence: Rotate to target -> Move horizontally -> Hard drop
-        
-        // Step 1: Check if we can rotate at the current position to target rotation
-        let rotated_piece = start_piece.with_rotation(placement.rotation);
-        if !board.can_place_piece(&rotated_piece) {
-            // Need to move/drop before rotating - this is a spin/tuck scenario
-            return true;
-        }
-        
-        // Step 2: Check if we can move horizontally to the target x position
-        let positioned_piece = Piece::new(piece_type, placement.x, rotated_piece.y).with_rotation(placement.rotation);
-        if !board.can_place_piece(&positioned_piece) {
-            // Can't move to target x position at current height - need tucking
-            return true;
-        }
-        
-        // Step 3: Check if we can drop directly to the final position
-        let mut drop_test_piece = positioned_piece;
-        while board.can_place_piece(&drop_test_piece.moved(0, 1)) {
-            drop_test_piece = drop_test_piece.moved(0, 1);
-        }
-        
-        // If the final dropped position matches our target exactly, it's a simple placement
-        if drop_test_piece.x == placement.x && drop_test_piece.y == placement.y && drop_test_piece.rotation == placement.rotation {
-            return false; // Simple placement - just rotate, move, hard drop
-        }
-        
-        // Additional heuristic: Check if the placement is "tucked" under overhangs
-        // Look for filled cells above the placement position
-        let target_piece = Piece::new(piece_type, placement.x, placement.y).with_rotation(placement.rotation);
-        if let Some(mask) = target_piece.get_mask() {
-            for (i, &row_mask) in mask.iter().enumerate() {
-                if row_mask == 0 { continue; }
-                
-                let board_y = placement.y + i as i32;
-                if board_y >= 0 && board_y < board.rows.len() as i32 {
-                    // Check for filled cells above this piece's blocks
-                    for bit_pos in 0..10 {
-                        if (row_mask & (1 << bit_pos)) != 0 {
-                            // This piece has a block at this position
-                            // Check if there are any filled cells above it
-                            for check_y in 0..board_y {
-                                if check_y >= 0 && check_y < board.rows.len() as i32 {
-                                    if board.get_cell(bit_pos, check_y as usize) {
-                                        // Found a filled cell above - this likely requires tucking
-                                        return true;
-                                    }
-                                }
-                            }
-                        }
+            moves
+        };
+        let mut commands = moves.split(',');
+        assert_eq!(commands.next_back(), Some("hard_drop"));
+        for action in commands {
+            let before = piece;
+            match action {
+                "rotate" => piece = piece.try_rotate_clockwise(board).unwrap(),
+                "rotate_ccw" => piece = piece.try_rotate_counter_clockwise(board).unwrap(),
+                "rotate_180" => piece = piece.try_rotate_180(board).unwrap(),
+                "move_left" => piece.x -= 1,
+                "move_right" => piece.x += 1,
+                "move_down" => piece.y += 1,
+                "move_to_left" => {
+                    while board.can_place_piece(&piece.moved(-1, 0)) {
+                        piece.x -= 1;
                     }
                 }
+                "move_to_right" => {
+                    while board.can_place_piece(&piece.moved(1, 0)) {
+                        piece.x += 1;
+                    }
+                }
+                "soft_drop" => {
+                    while board.can_place_piece(&piece.moved(0, 1)) {
+                        piece.y += 1;
+                    }
+                }
+                _ => panic!("invalid input {action}"),
             }
+            assert_ne!(piece, before, "{action} failed in {moves}");
+            assert!(
+                board.can_place_piece(&piece),
+                "{action} collided in {moves}"
+            );
         }
-        
-        false // Default to simple placement
+        while board.can_place_piece(&piece.moved(0, 1)) {
+            piece.y += 1;
+        }
+        piece
     }
-} 
+
+    #[test]
+    fn rejects_hidden_lock_before_crediting_a_double() {
+        let mut board = Board::new();
+        board.rows[21..23].fill(767);
+        board.rows[23..].fill(1022);
+        let active = Piece::new(I, 4, 20);
+        let losing = replay(&board, active, None, "move_to_right,rotate,hard_drop");
+        let mut prediction = board;
+        prediction.lock_piece(&losing);
+        assert_ne!(prediction.rows[19], 0);
+        assert_eq!(prediction.clear_lines().cleared_lines, 2);
+
+        let result = balanced(&board, active, Some(O), Some(S), true);
+        let landing = replay(
+            &board,
+            active,
+            Some(Piece::new(S, 4, 19)),
+            &result.best_move,
+        );
+        assert_eq!(result.target, Some(landing));
+        assert_eq!(result.loss, None);
+        board.lock_piece(&landing);
+        assert_eq!(board.rows[..20], [0; 20], "{}", result.best_move);
+        assert_eq!(board.clear_lines().cleared_lines, result.cleared_lines);
+        assert!(board.can_place_piece(&Piece::new(O, 4, 19)));
+    }
+
+    #[test]
+    fn rejects_blocked_empty_hold() {
+        let mut board = Board::new();
+        board.rows[20..36].fill(1 << 6);
+        board.rows[36..].fill(511);
+        let active = Piece::new(S, 4, 20);
+        let next = Piece::new(I, 4, 20);
+        assert!(!board.can_place_piece(&next));
+
+        let result = balanced(&board, active, Some(I), None, true);
+        assert!(
+            !result.best_move.starts_with("hold"),
+            "{}",
+            result.best_move
+        );
+        let landing = replay(&board, active, None, &result.best_move);
+        assert_eq!(result.target, Some(landing));
+        assert_eq!(result.loss, None);
+        assert_eq!(result.cleared_lines, 1);
+        board.lock_piece(&landing);
+        assert_eq!(board.clear_lines().cleared_lines, 1);
+        assert!(board.can_place_piece(&next));
+    }
+
+    #[test]
+    fn filled_hold_spawns_above_a_blocked_queue_draw() {
+        let mut board = Board::new();
+        board.rows[20..36].fill(1 << 6);
+        board.rows[36..].fill(511);
+        let active = Piece::new(S, 4, 20);
+        assert!(!board.can_place_piece(&Piece::new(I, 4, 20)));
+        let result = balanced(&board, active, Some(O), Some(I), true);
+        assert!(result.used_hold);
+        let landing = replay(
+            &board,
+            active,
+            Some(Piece::new(I, 4, 19)),
+            &result.best_move,
+        );
+        assert_eq!(result.target, Some(landing));
+        assert_eq!(result.cleared_lines, 4);
+        board.lock_piece(&landing);
+        assert_eq!(board.clear_lines().cleared_lines, 4);
+        assert!(board.can_place_piece(&Piece::new(O, 4, 19)));
+    }
+
+    #[test]
+    fn only_an_empty_hold_consumes_the_known_preview() {
+        let mut board = Board::new();
+        board.rows[21] = 1022;
+        board.rows[22] = 1021;
+        let active = Piece::new(O, 4, 19);
+        let draw = Piece::new(I, 4, 20);
+        // Every visible I lock covers at least one of the I spawn cells.
+        let empty = balanced(&board, active, Some(I), None, true);
+        let filled = balanced(&board, active, Some(I), Some(I), true);
+        assert!(empty.used_hold && filled.used_hold);
+        assert_eq!(empty.loss, None);
+        assert_eq!(filled.loss, Some(SearchLoss::BlockedNextSpawn));
+        for (result, swap) in [(empty, draw), (filled, Piece::new(I, 4, 19))] {
+            let landing = replay(&board, active, Some(swap), &result.best_move);
+            assert_eq!(result.target, Some(landing));
+            let mut after = board;
+            after.lock_piece(&landing);
+            assert_eq!(after.rows[19], 0);
+            assert!(!after.can_place_piece(&draw));
+        }
+    }
+
+    #[test]
+    fn forced_hidden_lock_gets_no_line_credit() {
+        let mut board = Board::new();
+        board.rows[20] = 1023 ^ (3 << 4);
+        board.rows[21] = 1022;
+        let active = Piece::new(O, 4, 19);
+        let result = balanced(&board, active, Some(I), Some(T), false);
+        assert_eq!(result.best_move, "hard_drop");
+        assert_eq!(result.target, Some(active));
+        assert_eq!(result.loss, Some(SearchLoss::HiddenLock));
+        assert_eq!(result.cleared_lines, 0);
+        board.lock_piece(&active);
+        assert!(board.is_full_row(20));
+    }
+
+    #[test]
+    fn an_invalid_start_is_not_a_drop_or_a_hold() {
+        let mut board = Board::new();
+        board.rows[20] = 1 << 3;
+        let active = Piece::new(T, 4, 20);
+        assert!(!board.can_place_piece(&active));
+        let result = balanced(&board, active, Some(O), None, true);
+        assert!(result.best_move.is_empty());
+        assert_eq!(result.target, None);
+    }
+
+    #[test]
+    fn forced_loss_still_prefers_a_visible_lock_to_an_immediate_lock_out() {
+        let mut board = Board::new();
+        board.rows[20] = 1 << 6; // I cannot spawn, and no line can be completed.
+        board.rows[21] = 1 << 4; // Dropping T in place would lock in row 19.
+        let active = Piece::new(T, 4, 20);
+        let result = balanced(&board, active, Some(I), None, false);
+        let landing = replay(&board, active, None, &result.best_move);
+        assert_eq!(result.loss, Some(SearchLoss::BlockedNextSpawn));
+        assert_eq!(result.target, Some(landing));
+        board.lock_piece(&landing);
+        assert_eq!(board.rows[19], 0);
+        assert!(!board.can_place_piece(&Piece::new(I, 4, 20)));
+    }
+
+    #[test]
+    fn tucks_i_under_the_first_j_on_the_second_lock() {
+        let mut board = Board::new();
+        let first = replay(
+            &board,
+            Piece::new(J, 4, 20),
+            None,
+            "rotate_180,move_to_right,hard_drop",
+        );
+        board.lock_piece(&first);
+        assert_eq!(board.rows[38..], [896, 512]);
+
+        let active = Piece::new(I, 4, 20);
+        let result = balanced(&board, active, Some(T), None, true);
+        let landing = replay(
+            &board,
+            active,
+            Some(Piece::new(T, 4, 20)),
+            &result.best_move,
+        );
+        assert_eq!(landing, Piece::new(I, 6, 39), "{}", result.best_move);
+        assert_eq!(result.target, Some(landing));
+        board.lock_piece(&landing);
+        assert_eq!(board.rows[37..], [0, 896, 992]);
+    }
+
+    #[test]
+    fn a_partial_descent_can_reach_a_tuck_with_the_final_hard_drop() {
+        let mut board = Board::new();
+        board.rows[36..].copy_from_slice(&[36, 144, 0, 128]);
+        let start = Piece::new(I, 4, 20);
+        let target = Piece::new(I, 3, 39);
+        let path = verified_route(&board, start, target).unwrap();
+        assert_eq!(replay(&board, start, None, &path.join(",")), target);
+        assert!(path.contains(&"move_down"), "{path:?}");
+        assert!(!path.ends_with(&["soft_drop", "hard_drop"]));
+    }
+
+    #[test]
+    fn distinguishes_a_direct_drop_from_an_unreachable_lock_below_it() {
+        let mut board = Board::new();
+        board.rows[25] = 1022;
+        let start = Piece::new(O, 4, 19);
+        let above = Piece::new(O, 4, 23);
+        let below = Piece::new(O, 4, 38);
+        assert!(board.can_place_piece(&below));
+        assert_eq!(
+            verified_route(&board, start, above),
+            Some(vec!["hard_drop"])
+        );
+        assert_eq!(verified_route(&board, start, below), None);
+    }
+
+    #[test]
+    fn reports_the_selected_route_score_including_the_hold_cost() {
+        let mut board = Board::new();
+        board.rows[39] = 1023 ^ (15 << 3);
+        let direct = balanced(&board, Piece::new(I, 4, 20), None, None, true);
+        let swap = balanced(&board, Piece::new(O, 4, 19), None, Some(I), true);
+        assert_eq!(direct.best_move, "hard_drop");
+        assert_eq!(swap.best_move, "hold,hard_drop");
+        assert_eq!(swap.target, direct.target);
+        assert_eq!(swap.cleared_lines, 1);
+        assert_eq!(
+            direct.score,
+            EvaluationWeights::new(Strategy::Balanced).completed_lines
+        );
+        assert_eq!(swap.score, direct.score - 0.5);
+    }
+}
