@@ -1,0 +1,1 @@
+{"game":"z-spin","version":3,"mode":"lab","seed":1291603,"layout":{"rows":[0,0,0,0,0,0,0,0,194,227,231,1007,971,1007,1019,767,767,959,991,959],"garbage":6,"queue":"JOZLTI","hold":"T","task":"spin1"},"duration":2200,"actions":[[550,0,"player","hold"],[1100,0,"player","rotate_ccw"],[1650,0,"player","soft_drop"],[2200,0,"player","hard_drop",3454906675]],"digest":3454906675}

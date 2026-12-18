@@ -1,0 +1,14 @@
+<svg viewBox="0 0 56 70" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <g id="tile">
+      <rect width="15" height="15" rx="1.8" fill="#c51749"/>
+      <path d="M1 1h13l-2.7 3H4v7l-3 3z" fill="#ff8991"/>
+      <path d="M14 1v13l-3-3V4z" fill="#f42b59"/>
+      <rect x="3" y="3" width="9" height="9" rx=".8" fill="#ff465f"/>
+    </g>
+  </defs>
+  <g transform="translate(28 35) rotate(45) translate(-24 -16)">
+    <use href="#tile"/><use href="#tile" x="16"/>
+    <use href="#tile" x="16" y="16"/><use href="#tile" x="32" y="16"/>
+  </g>
+</svg>

@@ -1,0 +1,1 @@
+{"game":"z-spin","version":3,"mode":"lab","seed":2,"layout":{"rows":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,991,975,1007],"garbage":0,"queue":"Z","hold":"O","task":"twist"},"duration":2340,"actions":[[780,0,"player","soft_drop"],[1560,0,"player","rotate"],[2340,0,"player","hard_drop",2737353296]],"digest":2737353296}

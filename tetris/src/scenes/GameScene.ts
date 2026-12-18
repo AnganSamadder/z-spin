@@ -1,538 +1,1033 @@
-import * as Phaser from 'phaser';
-// SettingsScene imported in game.ts; not directly referenced here
-import { GameSettings, DEFAULT_SETTINGS, Strategy } from '../types';
-import { GameState } from '../modules/state/GameState';
-import { InputHandler } from '../modules/input/InputHandler';
-import { GameRenderer } from '../modules/rendering/GameRenderer';
-import { DebugPanel } from '../modules/rendering/DebugPanel';
-import { GameLogic } from '../modules/logic/GameLogic';
-import { WasmEngine } from '../modules/wasm/WasmEngine';
-import WasmLoader from '../modules/wasm/WasmLoader';
-import Logger from '../modules/utils/Logger';
-import { DEFAULT_LOG_LEVEL, ALLOW_CONSOLE_LOGS_IN_DEBUG } from '../config';
+import { drillFor, setup, TWISTS, twistName } from '../modules/logic/Twists';
+import { prepareReview, showClip, showInput } from '../modules/rendering/ReplayPanel';
+import { FallClock, InputHandler, PRESS } from '../modules/input/InputHandler';
 import {
-    BLOCK_SIZE,
-} from '../constants';
+  ACTIONS,
+  load,
+  saveChanges,
+  playStyle,
+  type ActionName,
+  type Preferences,
+} from '../modules/input/Settings';
+import { SettingsPanel } from '../modules/input/SettingsPanel';
+import { Match, Replay, type Side } from '../modules/logic/Match';
+import { Playback } from '../modules/logic/Playback';
+import { GhostRace } from '../modules/logic/GhostRace';
+import { ONLY_MOVE_SEED, PUZZLES, RESCUES } from '../modules/logic/Puzzles';
+import { PREVIEWS } from '../modules/state/GameState';
+import type { Mode } from '../modules/logic/Pressure';
+import type { Command, Turn } from '../modules/logic/Round';
+import { sample } from '../modules/logic/Sample';
+import { button, dialog, element, input, onDismiss, select, text } from '../modules/rendering/Dom';
+import { controls, Hud, type Phase } from '../modules/rendering/Hud';
+import { icon, icons } from '../modules/rendering/Icons';
+import {
+  analysis,
+  modes,
+  prepareMenus,
+  replays,
+  sharedMoment,
+  type Moment,
+} from '../modules/rendering/Menus';
+import { Comparison } from '../modules/logic/Comparison';
+import { saveDialog } from '../modules/rendering/SaveDialog';
+import { styleDialog } from '../modules/rendering/StyleDialog';
+import { landingDialog } from '../modules/rendering/LandingDialog';
+import { duelDialog, type DuelExample } from '../modules/rendering/DuelDialog';
+import { compareRuns } from '../modules/rendering/ComparisonDialog';
+import { boardLab } from '../modules/rendering/BoardLab';
+import { pressureDialog } from '../modules/rendering/PressureDialog';
+import { reviewable } from '../modules/wasm/PressureReview';
+import { coachDialog } from '../modules/rendering/CoachDialog';
+import type { Layout } from '../modules/logic/Layout';
+import { drawSky } from '../modules/rendering/Sky';
+import { Sound } from '../modules/rendering/Sound';
+import { newSeed } from '../modules/state/Random';
+import { Book } from '../modules/state/Records';
+import type { Purpose } from '../modules/wasm/Pilot';
+import type { EngineProfile, Quality } from '../modules/wasm/Planner';
+import { Seat } from '../modules/wasm/Seat';
+import { BEYOND, type Save } from '../modules/wasm/FindSave';
 
+const BEAT_GHOST = 'You beat the ghost! Keep going.';
+type Exercise = {
+  back: () => void;
+  race?: GhostRace;
+  retry?: () => Match;
+  lesson?: Pick<Save, 'steps' | 'previews' | 'turn'>;
+};
 
-export class GameScene extends Phaser.Scene {
-    public gameState: GameState;
-    private fallTimer: Phaser.Time.TimerEvent | null = null;
-    private inputHandler!: InputHandler;
-    public gameRenderer!: GameRenderer;
-    public debugPanel!: DebugPanel;
-    public gameLogic!: GameLogic;
-    private wasmEngine!: WasmEngine;
-    public isWasmActive: boolean = false;
-    private wasmToggleButton: HTMLButtonElement | null = null;
-    private wasmDebugButton: HTMLButtonElement | null = null;
-    private debugModeButton: HTMLButtonElement | null = null;
-    private isDebugModeOn: boolean = false;
-    private suspendLockDelay: boolean = false;
+export class GameScene {
+  private readonly settings = load();
+  private pendingSettings: Partial<Preferences> = {};
+  private readonly panel = new SettingsPanel((p) => this.configure(p));
+  private readonly book = new Book();
+  private readonly hud = new Hud();
+  private readonly sound = new Sound(this.settings);
+  private readonly seats = [new Seat(), new Seat()] as const;
+  private fall = new FallClock();
+  private readonly keys = new InputHandler(this.settings, (command, repeat) =>
+    this.manual(command, repeat),
+  );
 
-    private lockDelayTimer: Phaser.Time.TimerEvent | null = null;
-    private lockDelayDuration: number = 500;
+  private demo = location.hash !== '#only-move';
+  private game = this.demo ? sample() : new Match('rescue', ONLY_MOVE_SEED);
+  private paused = false;
+  private auto = false;
+  private assisted = false;
+  private saved = false;
+  private review?: Playback;
+  private exercise?: Exercise;
+  private modal?: HTMLDialogElement;
+  private previous = performance.now();
+  private lastInput = 0;
+  private fallFrom = 0;
+  private lastTurn: Turn | null = null;
+  private noticeUntil = 0;
 
-    constructor() {
-        super({ key: 'GameScene' });
-        this.gameState = new GameState();
+  constructor() {
+    icons();
+    prepareMenus();
+    this.bindButtons();
+    this.bindInputs();
+    const background = () => drawSky(element('sky'));
+    background();
+    window.addEventListener('resize', background);
+    window.addEventListener('blur', () => this.unfocus());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.unfocus();
+    });
+    window.addEventListener('pagehide', () => this.archive());
+    // A restored game can end on a hold, a practice rise or a rival's turn.
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted && !this.game.ended) this.saved = false;
+    });
+    this.paint(this.previous);
+    requestAnimationFrame(this.frame);
+    // A fragment change during play must never take over the current run.
+    const entry = sharedMoment(location.hash);
+    if (entry) this.openReplays(entry);
+    else if (location.hash === '#compare-styles') this.styles();
+  }
+
+  private get pilot() {
+    return this.seats[0].pilot;
+  }
+  private get visible() {
+    return this.review?.position ?? this.game;
+  }
+  private get phase(): Phase {
+    if (this.review) return 'replay';
+    if (this.demo) return 'demo';
+    if (this.game.ended) return 'ended';
+    if (this.paused) return 'paused';
+    return this.auto ? 'engine' : 'playing';
+  }
+
+  private styles(): void {
+    this.open(
+      styleDialog((pair, trial) => {
+        pair.seek(pair.limit);
+        this.open(
+          compareRuns(pair, this.settings, (view) => this.watch(view.film, view.cursor), {
+            trial,
+            again: () => this.styles(),
+          }),
+        );
+      }),
+    );
+  }
+
+  private compareDrops(review: Playback, turn: number): void {
+    review.playing = false;
+    this.open(
+      landingDialog(
+        review.film,
+        turn,
+        this.settings,
+        this.exercise
+          ? undefined
+          : (cursor, retry) => {
+              if (this.review !== review) return;
+              review.seek(cursor);
+              this.practice(review, retry(), { retry });
+            },
+      ),
+    );
+  }
+
+  private watchDuel(film: Replay, at: number, example?: DuelExample): void {
+    this.open(
+      duelDialog(film, at, this.settings, (view) => this.watch(view.film, view.cursor), example),
+    );
+  }
+
+  private openReplays(initial?: Moment): void {
+    this.open(
+      replays(
+        this.visible,
+        this.book,
+        (film, cue, includeSetup) => {
+          if (typeof cue === 'number') return this.watch(film, cue);
+          if (typeof cue === 'object' && 'guest' in cue) return this.watchDuel(film, 0, cue);
+          this.watch(film, cue === 'defense' || cue === 'last' ? film.locks.at(-2) : 0);
+          if (cue === 'last') this.compareDrops(this.review!, film.turnCount);
+          else if (cue === 'coach' || cue === 'defense') this.coach();
+          else if (cue === 'save') this.findSave(this.review!, 1);
+          else if (cue) {
+            this.review!.cue(cue, includeSetup);
+            if (includeSetup)
+              text('clipHelp', 'Piece 10 builds a roof with the T. On 11, the Z turns underneath.');
+          }
+        },
+        (pair, example) =>
+          this.open(
+            compareRuns(pair, this.settings, (view) => this.watch(view.film, view.cursor), {
+              attempt: this.exercise ? undefined : (view) => this.practice(view, view.film.seek(0)),
+              example,
+              challenge: this.exercise
+                ? undefined
+                : (view) => {
+                    if (view.film.timeToBeat !== null) select('playbackRate').value = '1';
+                    this.race(view, true);
+                  },
+            }),
+          ),
+        this.exercise
+          ? undefined
+          : (film, ending) => {
+              select('playbackRate').value = '1';
+              const view = new Playback(film);
+              if (ending) view.seek(film.locks[film.turnCount - 2] ?? 0);
+              this.race(view, ending);
+            },
+        initial,
+      ),
+    );
+  }
+
+  private bindButtons(): void {
+    const choose = () =>
+      this.open(
+        modes(
+          this.visible,
+          this.demo && !this.review,
+          this.settings,
+          this.book,
+          (mode, seed, opponent, opponentPps, layout) => {
+            const changes: Partial<Preferences> = {};
+            if (opponent !== this.settings.opponent) changes.opponent = opponent;
+            if (opponentPps !== this.settings.opponentPps) changes.opponentPps = opponentPps;
+            this.persist(changes);
+            if (layout) this.begin(new Match('lab', seed, Infinity, layout), false, true);
+            else this.start(mode, seed, false);
+          },
+        ),
+      );
+    for (const id of ['modes', 'chooseMode', 'seedButton']) button(id).onclick = choose;
+    button('boardLab').onclick = () => {
+      dialog('modeDialog').close();
+      this.open(boardLab(this.visible, this.settings, (match) => this.begin(match, false, true)));
+    };
+    button('settings').onclick = () => this.open(this.panel.prepare(this.settings, false));
+    button('controls').onclick = () => this.open(this.panel.prepare(this.settings, true));
+    button('replays').onclick = () => this.openReplays();
+    button('styleMatch').onclick = () => {
+      dialog('replayDialog').close();
+      this.styles();
+    };
+    button('sound').onclick = () => {
+      this.persist({ muted: !this.settings.muted });
+      this.sound.unlock();
+      this.sound.tick(false);
+      this.sound.input(true);
+    };
+    for (const id of ['play', 'mobilePlay', 'mobilePause']) button(id).onclick = () => this.play();
+    button('switchStart').onclick = () => {
+      const race = this.exercise?.race;
+      if (this.phase !== 'paused' || !this.exercise || !race?.checkpoint || !race.ready(this.game))
+        return;
+      const other = race.otherStart();
+      this.begin(other.start(), false, true, { ...this.exercise, ...this.raceOptions(other) });
+      this.play();
+    };
+    button('screenAction').onclick = () => {
+      const g = this.game.rounds[0];
+      if ((g.challenge || drillFor(this.game.layout)) && g.status === 'cleared') this.next();
+      else this.play();
+    };
+    for (const id of ['retry', 'mobileRetry']) button(id).onclick = () => this.retry();
+    button('new').onclick = () => this.next();
+    button('undoPiece').onclick = () => {
+      if (!this.game.rounds[0].untimed || this.review || !this.game.actions.length) return;
+      const film = Replay.capture(this.game);
+      // A move in progress returns to its own spawn. At a fresh spawn
+      // (or after the final lock) undo the most recently placed piece.
+      const back = film.locks.at(-1) === film.length ? 2 : 1;
+      this.saved = true;
+      this.begin(film.seek(film.locks.at(-back) ?? 0), false, true, this.exercise);
+    };
+    button('trySample').onclick = () => this.begin(this.game, false, true);
+    for (const id of ['wasmToggleBtn', 'mobileBot']) button(id).onclick = () => this.toggle();
+    button('step').onclick = () => this.request('step');
+    button('cycleHint').onclick = () => {
+      this.pilot.cycleHint();
+      this.paint(performance.now());
+    };
+    button('followHint').onclick = () => {
+      const proof = this.pilot.ready;
+      if (
+        this.pilot.purpose !== 'hint' ||
+        !proof ||
+        proof.revision !== this.game.rounds[0].revision
+      )
+        return;
+      this.keys.releaseAll();
+      this.manual(proof.commands[0], false);
+      this.paint(performance.now());
+    };
+    for (const id of ['wasmDebugBtn', 'hideHint', 'mobileHint'])
+      button(id).onclick = () => this.request('hint');
+    select('profile').onchange = () => {
+      const profile = select('profile').value as EngineProfile;
+      if (profile === 'Sprint') this.configure({ sprint: true });
+      else
+        this.configure(this.visible.mode === 'sprint' ? { sprint: false, profile } : { profile });
+    };
+    button('stylePractice').onclick = () => this.configure({ practice: !this.settings.practice });
+    element('qualities').onchange = (e) => {
+      const quality = (e.target as HTMLInputElement).value as Quality;
+      this.configure({ quality });
+    };
+    // Tuning a seat signals intent, but manual play still needs no worker.
+    element('engine').addEventListener('input', () => this.seats[0].warm());
+    element('opponentRow').addEventListener('input', () => this.seats[1].warm());
+    input('pace').oninput = () => {
+      this.settings.pps = input('pace').valueAsNumber;
+      controls(this.settings, this.visible);
+    };
+    input('pace').onchange = () => this.persist({ pps: this.settings.pps });
+    button('debugModeBtn').onclick = () => {
+      const match = this.visible;
+      const proof = this.review
+        ? null
+        : (this.pilot.ready ??
+          (this.pilot.last?.result.index === match.rounds[0].last?.index ? this.pilot.last : null));
+      const review = this.review;
+      this.open(
+        analysis(
+          match,
+          this.settings,
+          proof,
+          this.review ? null : this.pilot,
+          this.review ? null : this.seats[1].pilot.fault,
+          !review && match.canAct(0),
+          review,
+          review ? () => this.watchDuel(review.film, review.completedTurns) : undefined,
+          review ? (turn) => this.compareDrops(review, turn) : undefined,
+        ),
+      );
+    };
+    button('analyseNow').onclick = () => {
+      dialog('analysisDialog').close();
+      if (this.pilot.purpose === 'hint' && this.pilot.ready) this.focus();
+      else this.request('hint');
+    };
+    button('addRows').onclick = () => {
+      dialog('analysisDialog').close();
+      this.paused = false;
+      this.assisted = true;
+      this.manual('cheese', false);
+    };
+    button('screenSave').onclick = () => this.findSave(new Playback(Replay.capture(this.game)));
+    button('reviewSave').onclick = () => {
+      dialog('analysisDialog').close();
+      if (this.review) this.findSave(this.review);
+    };
+    button('screenReplay').onclick = () => this.watch(Replay.capture(this.game));
+    button('backToRecording').onclick = () => this.exercise?.back();
+    button('position').onclick = () => {
+      button('debugModeBtn').click();
+      if (this.review?.film.turnCount) input('jumpTurn').focus();
+    };
+    button('prevInput').onclick = () => this.review?.stepInput(-1);
+    button('nextInput').onclick = () => this.review?.stepInput(1);
+    element('highlights').onclick = (e) => {
+      if (this.review) showClip(this.review, e.target);
+    };
+    button('back').onclick = () => this.review?.step(-1);
+    button('forward').onclick = () => this.review?.step(1);
+    button('replayPlay').onclick = () => this.review?.toggle();
+    input('timeline').oninput = () => this.review?.seek(input('timeline').valueAsNumber);
+    button('reviewFinishes').onclick = () => {
+      dialog('analysisDialog').close();
+      this.coach();
+    };
+    button('reviewPressure').onclick = () => {
+      const review = this.review;
+      if (!review) return;
+      review.playing = false;
+      this.open(pressureDialog(review, this.settings, this.drill(review)));
+    };
+    button('raceReplay').onclick = () => {
+      const review = this.review;
+      if (!review || this.exercise || !GhostRace.available(review.film)) return;
+      this.race(review);
+    };
+    button('takeOver').onclick = () => {
+      if (!this.review || this.review.position.ended) return;
+      this.begin(this.review.position, false, true);
+    };
+    button('exitReplay').onclick = () => {
+      this.review = undefined;
+      this.previous = performance.now();
+      this.hud.refresh();
+      this.focus();
+    };
+  }
+
+  private bindInputs(): void {
+    window.addEventListener('keydown', (event) => {
+      if (
+        this.modal?.open ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      )
+        return;
+      const target = event.target;
+      const key = event.code;
+      const control = target instanceof HTMLButtonElement || target instanceof HTMLInputElement;
+      // Preserve Shift+Tab while navigating the controls.
+      if (target instanceof HTMLSelectElement || (control && event.key === 'Shift')) return;
+      if (
+        this.review?.film.turnCount &&
+        key === 'KeyJ' &&
+        !event.shiftKey &&
+        (!(target instanceof HTMLInputElement) || target.id === 'timeline')
+      ) {
+        event.preventDefault();
+        if (!event.repeat) button('position').click();
+        return;
+      }
+      if (target instanceof HTMLInputElement) {
+        if (target.id !== 'pace' && target.name !== 'quality') return;
+        if (
+          key.startsWith('Arrow') ||
+          ['Space', 'Enter', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)
+        )
+          return;
+      }
+      if (target instanceof HTMLButtonElement && ['Space', 'Enter'].includes(key)) return;
+      if (this.review) {
+        if (!['ArrowLeft', 'ArrowRight', 'Space', 'Escape'].includes(key)) return;
+        event.preventDefault();
+        if (key === 'Escape') button('exitReplay').click();
+        else if (key === 'Space') {
+          if (!event.repeat) this.review.toggle();
+        } else if (event.shiftKey) this.review.stepInput(key === 'ArrowLeft' ? -1 : 1);
+        else this.review.step(key === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
+      const action =
+        key === 'Escape' ? 'pause' : ACTIONS.find((a) => this.settings.keybinds[a].includes(key));
+      if (!action) return;
+      // Once a board key takes over, Space and Enter belong to this piece too.
+      if (control && !event.repeat && PRESS[action] && !this.paused && this.game.canAct(0))
+        this.focus();
+      event.preventDefault();
+      if (!event.repeat) this.press(key, action);
+    });
+    window.addEventListener('keyup', (event) => this.keys.release(event.code, performance.now()));
+    document.querySelectorAll<HTMLButtonElement>('[data-input]').forEach((b) => {
+      const action = b.dataset.input as ActionName;
+      b.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        b.setPointerCapture(event.pointerId);
+        this.press('pointer' + event.pointerId, action);
+      });
+      const release = (e: PointerEvent) =>
+        this.keys.release('pointer' + e.pointerId, performance.now());
+      b.addEventListener('pointerup', release);
+      b.addEventListener('pointercancel', release);
+      b.addEventListener('lostpointercapture', release);
+      b.addEventListener('click', (e) => {
+        if (e.detail === 0) {
+          this.press('assist', action);
+          this.keys.release('assist', performance.now());
+        }
+      });
+      b.oncontextmenu = (e) => e.preventDefault();
+    });
+  }
+
+  private press(key: string, action: ActionName): void {
+    if (this.review || this.modal?.open) return;
+    this.sound.unlock();
+    if (action === 'resetGame') this.retry();
+    else if (action === 'pause') this.play();
+    else if (action === 'toggle') this.toggle();
+    else if (action === 'hint' || action === 'step') this.request(action);
+    else if (PRESS[action] && !this.paused && !this.game.ended) {
+      if (this.demo) this.start(this.game.mode, newSeed(), false);
+      if (this.auto || (this.pilot.busy && this.pilot.purpose !== 'hint')) {
+        this.auto = false;
+        this.seats[0].cancel();
+        this.keys.releaseAll();
+      }
+      if (this.game.canAct(0)) this.keys.press(key, action, performance.now());
     }
+  }
 
-    preload(): void {}
+  // Sample manual play between frames without resetting gravity or key repeats.
+  private sampleTime(): void {
+    if (this.phase !== 'playing' || this.pilot.busy || this.modal?.open) return;
+    const now = performance.now();
+    const start = Math.max(this.previous, this.lastInput);
+    if (now > start) this.game.time += now - start;
+    this.lastInput = now;
+  }
 
-    create(): void {
-        // Apply code-level default log level on startup
-        Logger.applyConsoleLevel(DEFAULT_LOG_LEVEL);
-        if (!this.registry.has('gameSettings')) {
-            this.registry.set('gameSettings', { ...DEFAULT_SETTINGS });
-        }
-        const currentSettings: GameSettings = this.registry.get('gameSettings');
-
-        this.inputHandler = new InputHandler(this);
-        this.gameRenderer = new GameRenderer(this);
-        this.debugPanel = new DebugPanel(this);
-        this.debugPanel.init();
-        this.gameLogic = new GameLogic(this, this.gameState, this.gameRenderer);
-
-        // Initialize the WASM engine
-        this.wasmEngine = new WasmEngine(this);
-        const wasmLoader = WasmLoader.getInstance();
-        wasmLoader.loadWasmModule().then(() => {
-            this.wasmEngine.initialize(wasmLoader).then(success => {
-                if (success) {
-                    this.setupWasmToggleButton();
-                    console.log('WASM engine initialized successfully!');
-                } else {
-                    console.warn('WASM engine initialization failed. WASM features will be disabled.');
-                }
-            }).catch(error => {
-                console.error('Error initializing WASM engine:', error);
-            });
-        }).catch(error => {
-            console.error('Error loading WASM module:', error);
-        });
-
-        this.updateFallTimerDelay(currentSettings.gravityValue);
-
-        console.log("Creating Tetris game objects...");
-
-        const settingsButton = this.add.text(this.cameras.main.width - (BLOCK_SIZE * 0.5), this.cameras.main.height - (BLOCK_SIZE * 0.5), '⚙️',
-            { font: `${BLOCK_SIZE * 1.2}px Arial`, color: '#ffffff' })
-            .setOrigin(1, 1).setInteractive({ useHandCursor: true });
-
-        settingsButton.on('pointerdown', () => {
-            this.scene.launch('SettingsScene', { gameScene: this });
-            this.scene.pause();
-            if (this.fallTimer) this.fallTimer.paused = true;
-        });
-
-        this.events.on('resume', () => {
-            console.log('GameScene resumed');
-            const updatedSettings: GameSettings = this.registry.get('gameSettings');
-            this.updateFallTimerDelay(updatedSettings.gravityValue);
-            this.inputHandler.updateSettings();
-            this.inputHandler.updateKeybindings();
-            if (this.fallTimer) this.fallTimer.paused = false;
-        });
-
-        if (!this.input.keyboard) {
-            console.warn("Keyboard input not available.");
-        }
-
-        this.resetGame();
+  private manual(command: Command, repeat: boolean): void {
+    if (this.demo || this.review || this.paused || this.game.ended || this.modal?.open) return;
+    if (!repeat) this.sampleTime();
+    const guiding = this.pilot.purpose === 'hint';
+    const proof = guiding ? this.pilot.ready : null;
+    const finish = proof?.analysis.finish;
+    if (!guiding) this.seats[0].cancel();
+    this.auto = false;
+    const result = this.game.act(0, command, 'player');
+    // A fresh piece or grounded adjustment cannot spend time before its input.
+    if (
+      result !== 'stale' &&
+      (result === 'locked' || command === 'hold' || this.game.rounds[0].state.isPieceLanded)
+    ) {
+      this.fallFrom = repeat ? this.previous : performance.now();
     }
-
-    update(time: number, delta: number): void {
-        if (this.isWasmActive) {
-            this.wasmEngine.update(time, delta);
-        } else {
-            this.inputHandler.update(time, delta);
-        }
+    if (guiding) {
+      this.pilot.follow(command, result);
+      if (!this.pilot.busy && result === 'moved' && !this.game.ended)
+        this.notice('Guide cleared. Choose Hint for a new landing.');
     }
-
-    private moveBlockDownRegularFall(): void {
-        if (this.gameState.isSoftDropping) return;
-        this.gameLogic.moveBlockDown(false);
+    if (!repeat && result === 'moved' && (command === 'hold' || command.startsWith('rotate')))
+      this.sound.input(command === 'hold');
+    this.events();
+    const lesson = proof?.analysis.lesson;
+    if (result === 'locked' && lesson && proof.commands[0] === command && this.game.canAct(0)) {
+      if (lesson.step === lesson.count)
+        this.notice('Escaped! ' + BEYOND + ' pieces beyond the loss.');
+      else this.guide();
     }
-
-    public resetGame(): void {
-        this.gameState.reset();
-        this.gameRenderer.updateScore(0);
-        this.gameRenderer.hideComboTexts();
-        this.gameRenderer.clearGameOver();
-
-        this.cancelLockDelayTimer();
-
-        // Use the JavaScript engine to initialize the game
-        this.gameLogic.fillNextQueue();
-        this.gameLogic.spawnNewTetromino();
-
-        if (this.fallTimer) {
-            this.fallTimer.remove();
-        }
-        const currentSettings: GameSettings = this.registry.get('gameSettings');
-        this.updateFallTimerDelay(currentSettings.gravityValue);
-        this.gameRenderer.drawGame();
+    if (
+      result === 'locked' &&
+      finish?.status === 'solved' &&
+      finish.steps.length > 1 &&
+      this.game.canAct(0)
+    ) {
+      this.request('hint');
     }
+  }
 
-    private updateFallTimerDelay(newDelay: number): void {
-        if (this.fallTimer) this.fallTimer.remove(false);
-        this.fallTimer = this.time.addEvent({
-            delay: newDelay > 0 ? newDelay : 500,
-            callback: this.moveBlockDownRegularFall,
-            callbackScope: this,
-            loop: true
-        });
-        if (this.scene.isPaused()) {
-             if (this.fallTimer) this.fallTimer.paused = true;
-        }
+  private notice(message: string): void {
+    text('notice', message);
+    this.noticeUntil = performance.now() + 3800;
+  }
+
+  private persist(changes: Partial<Preferences>): void {
+    // Quick controls should not overwrite bindings saved in another tab.
+    Object.assign(this.settings, changes);
+    Object.assign(this.pendingSettings, changes);
+    if (!Object.keys(this.pendingSettings).length) return;
+    if (saveChanges(this.pendingSettings)) this.pendingSettings = {};
+    else this.notice('Settings apply here. This browser could not save them.');
+    controls(this.settings, this.visible);
+  }
+
+  private configure(p: Partial<Preferences>): void {
+    this.cancel();
+    this.persist(p);
+    this.hud.refresh();
+  }
+
+  private archive(): void {
+    // A practice fork can be retried repeatedly. Keep its original in Recent runs.
+    if (this.demo || this.saved || this.exercise?.retry || !this.game.lockCount) {
+      if (this.game.ended) this.saved = true;
+      this.book.retry();
+      return;
     }
-
-    public startLockDelayTimer(): void {
-        if (this.suspendLockDelay) {
-            return;
-        }
-        // Check if we've exceeded the maximum lock resets - if so, lock immediately
-        if (this.gameState.lockResetsCount >= this.gameState.maxLockResets) {
-            console.log(`Max lock resets (${this.gameState.maxLockResets}) reached, locking immediately`);
-            this.gameLogic.lockTetromino();
-            return;
-        }
-
-        this.cancelLockDelayTimer();
-        if (this.gameState.currentTetromino && this.gameState.isPieceLanded) {
-            this.gameState.lockResetsCount++;
-            this.lockDelayTimer = this.time.delayedCall(this.lockDelayDuration, this.onLockDelayEnd, [], this);
-        }
+    this.saved = true;
+    if (!this.book.keep(this.game, this.assisted)) {
+      this.notice(
+        this.book.recent[0]?.partial
+          ? 'Replay limit reached. Save the recorded portion in Replays.'
+          : 'Could not keep a local replay. Use Save in Replays to download a copy.',
+      );
     }
+  }
 
-    public cancelLockDelayTimer(): void {
-        if (this.lockDelayTimer) {
-            this.lockDelayTimer.remove(false);
-            this.lockDelayTimer = null;
-        }
+  private focus(): void {
+    element('field').focus({ preventScroll: true });
+  }
+
+  private cancel(): void {
+    this.keys.releaseAll();
+    for (const seat of this.seats) seat.cancel();
+  }
+
+  private unfocus(): void {
+    this.keys.releaseAll();
+    if (this.modal?.open) return;
+    if (this.review) this.review.playing = false;
+    else if (!this.demo && !this.game.ended) this.pause();
+  }
+
+  private open(panel: HTMLDialogElement): void {
+    this.sampleTime();
+    if (panel.id === 'analysisDialog' && this.pilot.purpose === 'hint' && this.pilot.ready) {
+      this.keys.releaseAll();
+      this.pilot.pinHint();
+      this.seats[1].cancel();
+    } else this.cancel();
+    this.modal = panel;
+    panel.showModal();
+    onDismiss(panel, () => {
+      if (this.modal === panel) this.modal = undefined;
+      this.previous = performance.now();
+      this.hud.refresh();
+    });
+    // Firefox can autofocus a partially clipped tile when reopening the picker.
+    panel.querySelector('[autofocus]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  private watch(source: Replay | Playback, cursor = 0): void {
+    this.cancel();
+    this.review = source instanceof Playback ? source : new Playback(source);
+    const { film } = this.review;
+    if (cursor) this.review.seek(cursor);
+    prepareReview(film);
+    const race = button('raceReplay');
+    race.hidden = !!this.exercise || !GhostRace.available(film);
+    const survival = film.timeToBeat === null;
+    race.textContent = survival ? 'Outlast' : 'Race';
+    race.title = survival
+      ? 'Try to survive the same waves as this ghost'
+      : 'Race this ghost at the selected replay speed';
+    icon(race, 'flag');
+    button('reviewPressure').hidden = !reviewable(film.mode) || !film.locks.length;
+    input('timeline').max = String(film.length);
+    this.hud.refresh();
+    this.hud.flash('');
+    this.focus();
+  }
+
+  private findSave(review: Playback, previews = this.settings.nextQueueSize): void {
+    review.playing = false;
+    const film = review.film;
+    this.open(
+      saveDialog(
+        review,
+        previews,
+        (save) => {
+          const pair = new Comparison(film, save.alternative);
+          const fork = pair.left.cursor;
+          this.open(
+            compareRuns(
+              pair,
+              { ...this.settings, nextQueueSize: previews },
+              (view) => this.watch(view.film, view.cursor),
+              {
+                save,
+                retry: this.exercise
+                  ? undefined
+                  : (turn) => {
+                      const { alternative, steps } = save;
+                      const retry = () => alternative.seek(alternative.locks[turn - 2] ?? 0);
+                      review.seek(fork);
+                      this.practice(review, retry(), {
+                        retry,
+                        lesson: { steps, turn: save.turn, previews: save.previews },
+                      });
+                    },
+              },
+            ),
+          );
+        },
+        () => this.watch(film, film.locks.at(-6) ?? 0),
+      ),
+    );
+  }
+
+  private coach(): void {
+    const review = this.review;
+    if (!review) return;
+    review.playing = false;
+    this.open(coachDialog(review, this.settings, this.drill(review)));
+  }
+
+  private drill(review: Playback) {
+    if (this.exercise) return;
+    return (layout: Layout, cursor: number) => {
+      if (this.review !== review) return;
+      const trial = new Match('lab', review.film.seed, Infinity, layout);
+      review.seek(cursor);
+      this.practice(review, trial);
+    };
+  }
+
+  private guide(): void {
+    const lesson = this.exercise?.lesson;
+    if (!lesson) return;
+    if (this.settings.nextQueueSize < lesson.previews) {
+      this.notice('Practicing without the guide. This route uses more previews than shown.');
+      return;
     }
-
-    private onLockDelayEnd(): void {
-        if (this.suspendLockDelay) {
-            // Ignore lock while suspended
-            this.lockDelayTimer = null;
-            return;
-        }
-        this.lockDelayTimer = null;
-        if (this.gameState.currentTetromino && this.gameState.isPieceLanded) {
-            // Double-check the piece is still colliding downward (landed)
-            if (this.gameLogic.physics.checkCollision(this.gameState.currentTetromino.x, this.gameState.currentTetromino.y + 1, this.gameState.currentTetromino.shape)) {
-                this.gameLogic.lockTetromino();
-            } else {
-                // Piece is no longer landed, reset the land state
-                this.gameState.isPieceLanded = false;
-                this.gameState.lockResetsCount = 0;
-            }
-        }
+    const index = this.game.lockCount + 1 - lesson.turn;
+    if (!this.pilot.guide(this.game, lesson.steps[index], lesson.previews, performance.now())) {
+      this.notice('The escape route no longer fits. Retry to see it again.');
     }
+    this.paint(performance.now());
+  }
 
-    public endFallTimer(): void {
-        if (this.fallTimer) this.fallTimer.remove();
+  private practice(review: Playback, trial: Match, options: Omit<Exercise, 'back'> = {}): void {
+    review.playing = false;
+    // A timed exercise must not spend or reset the suspended piece's clocks.
+    const { game, auto, assisted, saved, paused, demo, fall } = this;
+    this.fall = new FallClock();
+    const back = () => {
+      this.switchGame(game);
+      this.fall = fall;
+      this.auto = auto;
+      this.assisted = assisted;
+      this.saved = saved;
+      this.paused = paused;
+      this.demo = demo;
+      this.watch(review);
+    };
+    this.begin(trial, false, true, { back, ...options });
+    this.guide();
+  }
+
+  private start(mode: Mode, seed: number, auto: boolean): void {
+    this.begin(new Match(mode, seed), auto, false);
+  }
+
+  private raceOptions(race: GhostRace) {
+    // A late start is practice. Keep its prefix out of Recent runs.
+    return { race, retry: race.startCursor ? () => race.start() : undefined };
+  }
+
+  private race(review: Playback, fromHere = false): void {
+    const { film, completedTurns } = review;
+    const anchor =
+      film.timeToBeat === null
+        ? completedTurns
+        : { fromPiece: Math.min(completedTurns + 1, film.locks.length) };
+    const race = new GhostRace(film, Number(select('playbackRate').value), anchor, fromHere);
+    this.practice(review, race.start(), this.raceOptions(race));
+  }
+
+  private switchGame(match: Match, exercise?: Exercise): void {
+    text('notice', '');
+    this.noticeUntil = 0;
+    if (match !== this.game) this.archive();
+    this.review = undefined;
+    this.exercise = exercise;
+    button('backToRecording').hidden = !exercise;
+    button('screenReplay').hidden = !!exercise;
+    this.cancel();
+    for (const seat of this.seats) seat.pilot.reset();
+    this.game = match;
+    this.lastTurn = match.rounds[0].last;
+    this.previous = performance.now();
+  }
+
+  private preparePlay(): void {
+    if (!this.auto) return;
+    for (const side of [0, 1] as const) if (this.game.canAct(side)) this.seats[side].preparePlay();
+  }
+
+  private begin(match: Match, auto: boolean, branch: boolean, exercise?: Exercise): void {
+    this.switchGame(match, exercise);
+    this.paused = !!exercise?.race && !auto;
+    this.demo = this.saved = false;
+    this.auto = auto;
+    this.assisted = auto || branch || !!match.layout || !!exercise;
+    this.preparePlay();
+    this.hud.refresh();
+    this.hud.flash('');
+    this.sound.unlock();
+    this.sound.tick(true);
+    this.sound.start();
+    this.focus();
+    this.paint(this.previous);
+  }
+
+  private retry(auto = this.auto): void {
+    const retry = this.exercise?.retry;
+    this.begin(
+      retry
+        ? retry()
+        : new Match(this.game.mode, this.game.seed, this.game.duelCap, this.game.layout),
+      auto,
+      false,
+      this.exercise,
+    );
+    if (!auto) this.guide();
+  }
+
+  private next(): void {
+    const { challenge, rescue } = this.game.rounds[0];
+    const pack = rescue ? RESCUES : PUZZLES;
+    const drill = drillFor(this.game.layout);
+    if (drill) {
+      const next = TWISTS[(TWISTS.indexOf(drill) + 1) % TWISTS.length];
+      this.begin(new Match('lab', this.game.seed, Infinity, setup(next)), false, true);
+    } else if (this.game.layout)
+      this.begin(
+        new Match('lab', newSeed(), Infinity, this.game.layout),
+        this.auto,
+        true,
+        this.exercise,
+      );
+    else if (challenge)
+      this.start(this.game.mode, pack[challenge.number % pack.length].seed, false);
+    else this.start(this.game.mode, newSeed(), this.auto);
+  }
+
+  private play(): void {
+    if (this.demo) {
+      this.start(this.game.mode, newSeed(), false);
+      return;
     }
-
-    public isGravityPaused(): boolean {
-        return !!(this.fallTimer && this.fallTimer.paused);
+    if (this.game.ended) {
+      this.retry();
+      return;
     }
-
-    public pauseGravity(): void {
-        if (this.fallTimer) this.fallTimer.paused = true;
+    if (!this.paused) {
+      this.pause();
+      return;
     }
+    this.paused = false;
+    this.previous = performance.now();
+    this.focus();
+  }
 
-    public resumeGravity(): void {
-        if (this.fallTimer) this.fallTimer.paused = false;
+  private pause(sample = true): void {
+    if (sample) this.sampleTime();
+    this.cancel();
+    this.paused = true;
+    this.sound.tick(false);
+    this.paint(performance.now());
+  }
+
+  private toggle(): void {
+    if (this.demo || this.game.ended) {
+      if (this.demo) this.start(this.game.mode, newSeed(), true);
+      else this.retry(true);
+      return;
     }
+    this.cancel();
+    this.auto = this.paused || !this.auto;
+    this.assisted ||= this.auto;
+    this.paused = false;
+    this.previous = performance.now();
+    this.preparePlay();
+    this.sound.unlock();
+    this.focus();
+  }
 
-    public setLockDelaySuspended(suspend: boolean): void {
-        this.suspendLockDelay = suspend;
-        if (suspend) {
-            this.cancelLockDelayTimer();
-        }
+  private request(purpose: 'hint' | 'step'): void {
+    if (this.review) return;
+    if (this.demo) this.start(this.game.mode, newSeed(), false);
+    else if (this.game.ended) this.retry(false);
+    if (this.auto) this.seats[0].cancel();
+    const hide = purpose === 'hint' && this.pilot.purpose === 'hint';
+    this.paused = false;
+    this.auto = false;
+    this.assisted = true;
+    this.keys.releaseAll();
+    this.previous = performance.now();
+    this.sound.unlock();
+    this.focus();
+    if (hide) {
+      this.seats[0].cancel();
+      this.paint(this.previous);
+      return;
     }
-
-    private setupWasmToggleButton(): void {
-        // Find the existing HTML button
-        this.wasmToggleButton = document.getElementById('wasmToggleBtn') as HTMLButtonElement;
-
-        if (!this.wasmToggleButton) {
-            console.error('Could not find WASM toggle button in HTML');
-            return;
-        }
-
-        // Add event listener to the button
-        this.wasmToggleButton.addEventListener('click', () => {
-            this.toggleWasmEngine();
-        });
-
-        // Setup debug button
-        this.wasmDebugButton = document.getElementById('wasmDebugBtn') as HTMLButtonElement;
-
-        if (!this.wasmDebugButton) {
-            console.error('Could not find WASM debug button in HTML');
-            return;
-        }
-
-        // Add event listener to the debug button
-        this.wasmDebugButton.addEventListener('click', () => {
-            this.debugNextMove();
-        });
-
-        // Setup debug mode toggle button
-        this.debugModeButton = document.getElementById('debugModeBtn') as HTMLButtonElement;
-
-        if (!this.debugModeButton) {
-            console.error('Could not find debug mode button in HTML');
-            return;
-        }
-
-        // Add event listener to the debug mode button
-        this.debugModeButton.addEventListener('click', () => {
-            this.toggleDebugMode();
-        });
-
-        this.updateDebugModeUI();
+    if (this.game.mode === 'rush') this.seats[1].cancel();
+    if (!this.game.canAct(0)) {
+      this.notice('Waiting for the other board.');
+      return;
     }
+    this.search(0, purpose, this.previous);
+    this.paint(this.previous);
+  }
 
-    private toggleWasmEngine(): void {
-        if (!this.wasmEngine) {
-            console.error('WASM engine not initialized');
-            return;
-        }
+  private search(side: Side, purpose: Purpose, now: number): void {
+    const { opponent, quality } = this.settings;
+    const pps =
+      side === 1 && this.game.mode === 'rush' ? this.settings.opponentPps : this.settings.pps;
+    const previews = this.game.rounds[side]?.challenge ? PREVIEWS : this.settings.nextQueueSize;
+    this.seats[side].pilot.start(
+      this.game,
+      side,
+      {
+        profile: side ? opponent : playStyle(this.settings, this.game.mode),
+        quality,
+        pps,
+        previews,
+        practice: !side && this.settings.practice,
+      },
+      purpose,
+      now,
+    );
+  }
 
-        this.isWasmActive = !this.isWasmActive;
-        this.gameState.isWasmMode = this.isWasmActive;
-
-        console.log(`WASM engine is now ${this.isWasmActive ? 'active' : 'inactive'}`);
-        if (this.wasmToggleButton) {
-            this.wasmToggleButton.textContent = this.isWasmActive ? 'Play JS Engine' : 'Play WASM Engine';
-        }
-
-        if (this.isWasmActive) {
-            this.wasmEngine.activate();
-        } else {
-            this.wasmEngine.deactivate();
-        }
-
-        console.log(`B2B state preserved: active=${this.gameState.backToBackActive}, count=${this.gameState.backToBackCount}`);
-        console.log(`Combo state preserved: ${this.gameState.comboCount}`);
+  private events(): void {
+    const turn = this.game.rounds[0].last;
+    if (turn && this.lastTurn !== turn) {
+      this.lastTurn = turn;
+      this.saved = false;
+      this.sound.lock(turn);
+      const race = this.exercise?.race;
+      if (race?.outlast && turn.index === race.target && !this.game.ended) {
+        this.notice(BEAT_GHOST);
+        this.sound.finish('win');
+      } else if (turn.label && this.settings.effects)
+        this.hud.flash(
+          turn.lock.twist && !turn.lock.perfectClear
+            ? twistName(turn.lock.typeKey, turn.lock.clearedRows.length).toUpperCase()
+            : turn.label,
+        );
     }
-
-    private debugNextMove(): void {
-        if (!this.wasmEngine) {
-            console.error('WASM engine not initialized');
-            return;
-        }
-
-        if (!this.gameState.currentTetromino) {
-            console.warn('No current tetromino to debug');
-            return;
-        }
-
-        // Call the WASM engine to get the best move with detailed logging
-        this.wasmEngine.getBestMoveDebug();
+    if (this.game.ended && !this.saved) {
+      this.cancel();
+      const race = this.exercise?.race;
+      if (race?.outlast && element('notice').textContent === BEAT_GHOST) text('notice', '');
+      const won = this.game.winner === 'left' || this.game.rounds[0].status === 'cleared';
+      this.sound.finish(
+        race?.outcome(this.game) ?? (this.game.winner === 'draw' ? 'draw' : won ? 'win' : 'loss'),
+      );
+      this.archive();
+      this.hud.flash('');
     }
+  }
 
-    private toggleDebugMode(): void {
-        this.isDebugModeOn = !this.isDebugModeOn;
-        // Toggle console verbosity with debug mode
-        if (this.isDebugModeOn && ALLOW_CONSOLE_LOGS_IN_DEBUG) {
-            Logger.applyConsoleLevel('debug');
-        } else {
-            Logger.applyConsoleLevel(DEFAULT_LOG_LEVEL);
-        }
-        this.updateDebugModeUI();
+  private stopOnFailure(): boolean {
+    const message = this.pilot.failure || this.seats[1].pilot.failure;
+    if (!message) return false;
+    this.notice(message);
+    this.auto = false;
+    for (const seat of this.seats) if (seat.pilot.failure) seat.acknowledgeFailure();
+    this.pause(false);
+    return true;
+  }
+
+  private advance(elapsed: number, now: number): void {
+    const game = this.game;
+    // A worker error can clear the busy flag between frames. Pause before
+    // gravity gets a chance to lock the piece or a rival starts its next move.
+    if (game.ended || this.paused || this.demo || this.stopOnFailure()) return;
+    if (this.pilot.notice) {
+      this.auto = false;
+      this.notice(this.pilot.notice);
+      this.pilot.notice = '';
     }
-
-    private updateDebugModeUI(): void {
-        const debugPanelRoot = document.getElementById('debugPanelRoot');
-
-        if (!debugPanelRoot || !this.debugModeButton) return;
-
-        if (this.isDebugModeOn) {
-            // Show full debug panel
-            this.debugModeButton.textContent = 'Debug: On';
-            debugPanelRoot.style.display = 'block';
-            this.debugPanel.init(); // Re-initialize with full UI
-        } else {
-            // Show simplified debug panel
-            this.debugModeButton.textContent = 'Debug: Off';
-            this.createSimpleDebugUI(debugPanelRoot);
-        }
+    // In Live duel a hint or step is study time for both boards.
+    const studying =
+      game.mode === 'rush' && (this.pilot.purpose === 'hint' || this.pilot.purpose === 'step');
+    if (!studying && this.pilot.purpose !== 'hint')
+      game.time += Math.max(0, Math.min(elapsed, now - this.lastInput));
+    if (!this.auto && (!this.pilot.busy || this.pilot.purpose === 'hint') && game.canAct(0)) {
+      // Limit catch-up movement without subtracting time from a timed run.
+      const delta = Math.min(100, elapsed);
+      this.keys.update(delta, now);
+      if (game.canAct(0) && !this.pilot.busy && !game.rounds[0].untimed) {
+        const fallDelta = Math.max(0, Math.min(delta, now - this.fallFrom));
+        this.fall.update(
+          game.rounds[0],
+          fallDelta,
+          this.settings.gravityValue,
+          this.keys.dropping,
+          (command) => game.act(0, command, 'clock'),
+        );
+      }
     }
-
-    private createSimpleDebugUI(container: HTMLElement): void {
-        container.innerHTML = '';
-        container.style.display = 'flex';
-        container.style.flexDirection = 'column';
-        container.style.justifyContent = 'center';
-        container.style.alignItems = 'stretch';
-        container.style.gap = '12px';
-        container.style.width = '100%';
-        container.style.maxWidth = '100%';
-        container.style.boxSizing = 'border-box';
-
-        // Remove duplicate controls here; they already exist at the top bar.
-
-        // Strategy selector (simple presets; live-switchable)
-        const strategyWrapper = document.createElement('div');
-        strategyWrapper.style.display = 'flex';
-        strategyWrapper.style.flexDirection = 'column';
-        strategyWrapper.style.alignItems = 'center';
-        strategyWrapper.style.gap = '8px';
-
-        const strategyTitle = document.createElement('div');
-        strategyTitle.textContent = 'Strategy';
-        strategyTitle.style.fontWeight = 'bold';
-        strategyTitle.style.fontSize = '16px';
-        strategyWrapper.appendChild(strategyTitle);
-
-        const buttonsRow = document.createElement('div');
-        buttonsRow.style.display = 'flex';
-        buttonsRow.style.flexWrap = 'wrap';
-        buttonsRow.style.gap = '8px';
-        buttonsRow.style.justifyContent = 'center';
-        buttonsRow.style.maxWidth = '100%';
-
-        const strategies: Strategy[] = [
-            Strategy.Balanced,
-            Strategy.Aggressive,
-            Strategy.Defensive,
-            Strategy.NineZero,
-            Strategy.Cheese,
-        ];
-
-        const currentSettings: GameSettings = this.registry.get('gameSettings') || { ...DEFAULT_SETTINGS };
-        const current = currentSettings.aiStrategy;
-
-        for (const s of strategies) {
-            const btn = document.createElement('button');
-            btn.textContent = (s === Strategy.NineZero ? '9-0' : s);
-            btn.style.padding = '8px 14px';
-            btn.style.fontSize = '14px';
-            btn.style.cursor = 'pointer';
-            btn.style.borderRadius = '16px';
-            btn.style.border = '1px solid #555';
-            btn.style.whiteSpace = 'nowrap';
-            btn.style.flex = '0 1 auto';
-            // Highlight selected strategy
-            const isSelected = s === current;
-            btn.style.backgroundColor = isSelected ? '#0a84ff' : '#333';
-            btn.style.color = isSelected ? '#fff' : '#ddd';
-
-            btn.addEventListener('click', () => {
-                const settings: GameSettings = this.registry.get('gameSettings') || { ...DEFAULT_SETTINGS };
-                settings.aiStrategy = s;
-                this.registry.set('gameSettings', settings);
-                // Re-render simple UI to reflect new selection immediately
-                this.createSimpleDebugUI(container);
-            });
-            buttonsRow.appendChild(btn);
-        }
-
-        strategyWrapper.appendChild(buttonsRow);
-        container.appendChild(strategyWrapper);
-
-        // Add Cheese button
-        const cheeseWrapper = document.createElement('div');
-        cheeseWrapper.style.display = 'flex';
-        cheeseWrapper.style.flexDirection = 'column';
-        cheeseWrapper.style.alignItems = 'center';
-        cheeseWrapper.style.gap = '8px';
-
-        const cheeseButton = document.createElement('button');
-        cheeseButton.textContent = 'Add Cheese (10 lines)';
-        cheeseButton.style.padding = '8px 14px';
-        cheeseButton.style.fontSize = '14px';
-        cheeseButton.style.cursor = 'pointer';
-        cheeseButton.style.borderRadius = '16px';
-        cheeseButton.style.border = '1px solid #555';
-        cheeseButton.style.backgroundColor = '#8B4513'; // Brown color for cheese
-        cheeseButton.style.color = '#fff';
-        cheeseButton.style.fontWeight = 'bold';
-
-        cheeseButton.addEventListener('click', () => {
-            this.gameState.addCheeseLines(10);
-            this.gameRenderer.drawGame();
-            console.log('🧀 Added 10 lines of cheese to the board!');
-            
-            // Visual feedback - briefly change button text
-            const originalText = cheeseButton.textContent;
-            cheeseButton.textContent = '🧀 Cheese Added!';
-            cheeseButton.style.backgroundColor = '#32CD32'; // Green for success
-            setTimeout(() => {
-                cheeseButton.textContent = originalText;
-                cheeseButton.style.backgroundColor = '#8B4513'; // Back to brown
-            }, 1000);
-        });
-
-        cheeseWrapper.appendChild(cheeseButton);
-        container.appendChild(cheeseWrapper);
-
-
-        // Add Debug TST Scenario button
-        const tstDebugWrapper = document.createElement('div');
-        tstDebugWrapper.style.display = 'flex';
-        tstDebugWrapper.style.flexDirection = 'column';
-        tstDebugWrapper.style.alignItems = 'center';
-        tstDebugWrapper.style.gap = '8px';
-
-        const tstDebugButton = document.createElement('button');
-        tstDebugButton.textContent = 'Debug TST Scenario';
-        tstDebugButton.style.padding = '10px 20px';
-        tstDebugButton.style.backgroundColor = '#4a148c';
-        tstDebugButton.style.color = 'white';
-        tstDebugButton.style.border = 'none';
-        tstDebugButton.style.borderRadius = '5px';
-        tstDebugButton.style.cursor = 'pointer';
-        tstDebugButton.style.fontWeight = 'bold';
-
-        tstDebugButton.addEventListener('click', () => {
-            this.setupTstDebugScenario();
-            console.log('🧪 TST debug scenario loaded! Press "Debug Next Move" to test.');
-            
-            // Visual feedback
-            const originalText = tstDebugButton.textContent;
-            tstDebugButton.textContent = '🧪 Scenario Loaded!';
-            tstDebugButton.style.backgroundColor = '#32CD32';
-            setTimeout(() => {
-                tstDebugButton.textContent = originalText;
-                tstDebugButton.style.backgroundColor = '#4A148C';
-            }, 1000);
-        });
-
-        tstDebugWrapper.appendChild(tstDebugButton);
-        container.appendChild(tstDebugWrapper);
+    for (const side of [0, 1] as const) {
+      if (side === 1 && studying) continue;
+      const { pilot } = this.seats[side];
+      const previous = pilot.decisions;
+      pilot.tick(now);
+      if (pilot.failure && this.stopOnFailure()) return;
+      if (pilot.decisions !== previous) {
+        // Let a local observer sample completed turns without retaining
+        // timing history or exposing any of the board's random state.
+        document.dispatchEvent(
+          new CustomEvent('zspin:decision', { detail: { side, timing: { ...pilot.timing } } }),
+        );
+      }
     }
-
-    /**
-     * Sets up a deterministic board state for testing T-Spin Triple (TST) pathfinding.
-     */
-    private setupTstDebugScenario(): void {
-        const state = this.gameState;
-        const blockColor = 0x808080; // Gray blocks
-
-        // Clear the board first
-        state.resetBoard();
-
-        // Create a T-Spin Triple (TST) structure based on user's setup
-        // Target:
-        // r10-r14: ██████····
-        // r15:     ███████···
-        // r16:     ██████····
-        // r17:     ██████·███
-        // r18:     ██████··██  <-- The "missing hole" at col 7
-        // r19:     ██████·███
-        
-        const visibleStart = state.board.length - 20;
-
-        // Rows 10-14 (Col 0-5 blocked)
-        for (let y = 10; y <= 14; y++) {
-            for (let x = 0; x <= 5; x++) {
-                state.board[visibleStart + y][x] = blockColor;
-            }
-        }
-
-        // Row 15: ███████··· (Col 0-6 blocked)
-        for (let x = 0; x <= 6; x++) {
-            state.board[visibleStart + 15][x] = blockColor;
-        }
-
-        // Row 16: ██████···· (Col 0-5 blocked)
-        for (let x = 0; x <= 5; x++) {
-            state.board[visibleStart + 16][x] = blockColor;
-        }
-
-        // Rows 17, 18, 19
-        for (let y = 17; y <= 19; y++) {
-            // Col 0-5 blocked
-            for (let x = 0; x <= 5; x++) {
-                state.board[visibleStart + y][x] = blockColor;
-            }
-            // Col 7-9 blocked (mostly)
-            for (let x = 7; x <= 9; x++) {
-                if (y === 18 && x === 7) continue; // The TST "hole"
-                state.board[visibleStart + y][x] = blockColor;
-            }
-        }
-
-        // Force spawn a T-piece as the current piece
-        state.setCurrentBag(['T', 'I', 'O', 'S', 'Z', 'L', 'J']);
-        state.nextTetrominoQueue = [{ typeKey: 'T' }];
-        
-        // Spawn the T-piece
-        this.gameLogic.spawnNewTetromino();
-        
-        // Re-render the game
-        this.gameRenderer.drawGame();
-
-        console.log("🛠️ TST Debug Scenario Setup Refined");
-        console.log('📋 EXPECTED: The T-piece should perform a T-Spin Triple in the gap at column 6.');
-        console.log('📋 This requires specific SRS kicks to rotate under the overhang.');
-        console.log('📋 Click "Debug Next Move" to see what the engine does!');
+    // Finish both locks and exchange garbage before either seat observes
+    // the next turn. Both workers then get the same frame to start thinking.
+    for (const side of [0, 1] as const) {
+      if (
+        !studying &&
+        (this.auto || side === 1) &&
+        game.canAct(side) &&
+        !this.seats[side].pilot.busy
+      )
+        this.search(side, 'play', now);
     }
+    this.events();
+  }
+
+  private paint(now: number): void {
+    const replay = this.review;
+    const game = this.visible;
+    this.hud.draw(
+      game,
+      this.settings,
+      this.phase,
+      this.pilot,
+      this.auto,
+      now,
+      this.book.best(game.mode),
+      replay ? undefined : this.exercise?.race,
+      !!this.exercise?.retry,
+    );
+    if (!replay) return;
+    if (!game.rounds[1]) showInput(replay);
+    input('timeline').value = String(replay.cursor);
+    text('position', replay.completedTurns + ' / ' + replay.film.locks.length);
+    button('back').disabled = !replay.cursor;
+    button('forward').disabled = replay.cursor >= replay.film.length;
+    button('takeOver').disabled = game.ended;
+    icon(button('replayPlay'), replay.playing ? 'pause' : 'play');
+    button('replayPlay').setAttribute(
+      'aria-label',
+      replay.playing ? 'Pause replay' : 'Play replay',
+    );
+  }
+
+  private frame = (now: number): void => {
+    // A queued frame can predate a restart or resume. Still paint the
+    // controls, but never rewind the game clock or backdate a new job.
+    const delta = now - this.previous;
+    if (delta >= 0) this.previous = now;
+    if (this.noticeUntil && now > this.noticeUntil) {
+      text('notice', '');
+      this.noticeUntil = 0;
+    }
+    const active = !this.modal?.open && !document.hidden;
+    if (active && delta >= 0) {
+      if (this.review) this.review.update(delta * Number(select('playbackRate').value));
+      else this.advance(delta, now);
+    }
+    this.sound.tick(active && (this.phase === 'playing' || this.phase === 'engine'));
+    this.paint(now);
+    requestAnimationFrame(this.frame);
+  };
 }
