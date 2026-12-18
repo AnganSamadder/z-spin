@@ -6,6 +6,7 @@ pub mod board;
 mod engine;
 pub mod evaluation;
 pub mod pieces;
+pub mod planner;
 pub mod search;
 
 #[cfg(target_arch = "wasm32")]
